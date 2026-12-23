@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multitrack</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header class="barra">
+  <div class="master"><div class="vu"><i id="vuGeral"></i></div><div class="barrag" id="master" role="slider" tabindex="0" aria-label="Volume geral" aria-valuemin="0" aria-valuemax="100"><i></i><b>GERAL</b></div></div>
+  <button id="ant" aria-label="Música anterior"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM19 5v14L9 12z"/></svg></button>
+  <button id="play" class="verde" aria-label="Tocar" disabled><svg viewBox="0 0 24 24"><path id="playico" d="M7 4l13 8-13 8z"/></svg></button>
+  <button id="stop" aria-label="Parar e voltar ao início"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
+  <button id="prox" aria-label="Próxima música"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM5 5l10 7-10 7z"/></svg></button>
+  <button id="rep" aria-pressed="false" aria-label="Repetir a parte atual"><svg viewBox="0 0 24 24" class="traco"><path d="M8 18H6a2 2 0 01-2-2V7a2 2 0 012-2h12a2 2 0 012 2v9a2 2 0 01-2 2h-5m3-3l-3 3 3 3"/></svg><small>Repetir</small></button>
+  <button id="fade" aria-pressed="false" aria-label="Sumir com o som aos poucos"><svg viewBox="0 0 24 24" class="traco"><path d="M4 5v14h16z"/></svg><small>Fade</small></button>
+  <button id="click" aria-pressed="false" aria-label="Click"><svg viewBox="0 0 24 24" class="traco"><path d="M8 4h8l3 16H5zM12 15l5-9M6.5 15h11"/></svg><small>Click</small></button>
+  <div class="normal grupo">
+    <button class="info" id="tempo" title="Trocar entre compasso e minutos">0:00 / 0:00</button>
+    <button class="info" id="bpm" aria-haspopup="dialog"></button>
+    <button class="info" id="tom" aria-haspopup="dialog"></button>
+    <button id="saidas" aria-haspopup="dialog"><svg viewBox="0 0 24 24" class="traco"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg><small>Saídas</small></button>
+    <button id="ajustes" aria-haspopup="dialog" aria-label="Ajustes"><svg viewBox="0 0 24 24" class="traco"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><small>Ajustes</small></button>
+  </div>
+  <div class="edicao grupo">
+    <button id="cancelar">Cancelar</button><button id="original" class="ciano">Limpar tudo</button><button id="salvar" class="preto">Salvar</button>
+  </div>
+</header>
+
+<section class="onda-linha">
+  <div class="onda" id="onda"><div class="dentro" id="dentro"><canvas id="cv"></canvas><div id="barsel" hidden></div><div id="partes"></div><div id="chips"></div><div id="agulha" title="Arraste para ir a outro ponto da música"></div></div><div id="semMusica" hidden><b>Arraste a pasta da música para cá</b><button class="ciano" id="abrirPasta">Escolher pasta</button></div></div>
+  <div class="onda-lado">
+    <button id="editar" aria-label="Editar partes, guias e ordem"><svg viewBox="0 0 24 24" class="traco"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg></button>
+    <button id="zoom" aria-pressed="false" aria-label="Aproximar"><svg viewBox="0 0 24 24" class="traco"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.5h5M10.5 8v5"/></svg></button>
+  </div>
+</section>
+<div class="editor" id="editor">
+  <div class="linha"><div class="abas"><button id="abaMarca">1. Partes</button><button id="abaGuia">2. Guias</button><button id="abaOrdem">3. Ordem</button><button id="abaLetra">4. Letra</button></div>
+    <button id="desfaz" disabled>Desfazer</button><div id="passo" class="passo"><button id="compAnt" aria-label="Compasso anterior">◀</button><b id="compN">Compasso 1</b><button id="compProx" aria-label="Próximo compasso">▶</button></div></div>
+  <div id="edMarca" class="linha"><p>Escolha o compasso e aperte o nome da parte. Para mudar uma que já existe, clique no nome dela na onda: Delete apaga, arrastar move.</p><div id="nomes"></div><button id="ouve">Achar pela guia</button><button id="apaga">Apagar parte</button></div>
+  <div id="edGuia" class="linha" hidden><p id="guiaDica"></p><div class="abas" id="gruposGuia"></div><button id="ouvir" class="ciano">Ouvir</button><button id="tiraGuia">Apagar guia</button><div id="botoesGuia" class="linha"></div></div>
+  <div id="edOrdem" class="linha" hidden><b id="edsel">Toque em uma parte</b><button data-ed="esq">← Mover</button><button data-ed="dir">Mover →</button><button data-ed="dup">Duplicar</button><button data-ed="tira">Tirar</button></div>
+  <div id="edLetra" class="linha" hidden><div id="letraTopo" class="linha"></div><div id="slides"></div></div>
+</div>
+
+<main>
+  <section class="mixer" id="mixer" aria-label="Volumes"></section>
+  <aside>
+    <section class="cartao setlist"><header><button id="repBotao" aria-haspopup="dialog" title="Trocar de repertório"><h2 id="repNome">Culto</h2><svg viewBox="0 0 24 24" class="traco"><path d="M7 10l5 5 5-5"/></svg></button><button id="edlista" aria-pressed="false">Organizar</button><button id="mais" class="ciano">+ Música</button></header><ol id="setlist"></ol></section>
+    <section class="cartao baixo">
+      <div class="abas" role="tablist"><button role="tab" id="abaPad" aria-selected="true">Pad</button><button role="tab" id="abaVoz" aria-selected="false">Avisos com voz</button></div>
+      <div id="painelPad" class="pad"><div id="teclas"></div><div class="canal banda" id="padvol"></div></div>
+      <div id="painelVoz" class="voz" hidden></div>
+    </section>
+  </aside>
+</main>
+<div id="solta" hidden>Solte a pasta aqui</div>
+<div id="aviso" role="status"></div>
+<dialog id="dlg"><h2></h2><div class="corpo"></div><button class="ciano" id="dlgok">Pronto</button></dialog>
+<dialog id="pin"><h2>PIN do Multitrack</h2><p>Está no computador, em Ajustes, "Usar pelo celular".</p><input id="pinN" type="text" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><p id="pinErro" role="alert"></p><button class="ciano" id="pinOk">Entrar</button></dialog>
+<script src="tela.js"></script>
+</body></html>

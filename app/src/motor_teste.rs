@@ -1,0 +1,440 @@
+use super::*;
+use crate::biblioteca::{acha_click, acha_tempo, Biblioteca, Ficha, Guia, Parte};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+fn dir(s: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(s)
+}
+
+fn vozes() -> (Arc<Vec<Vec<f32>>>, Vec<String>) {
+    static V: OnceLock<(Arc<Vec<Vec<f32>>>, Vec<String>)> = OnceLock::new();
+    V.get_or_init(|| {
+        let v = crate::vozes::carrega();
+        (Arc::new(v.iter().map(|x| x.1.clone()).collect()), v.iter().map(|x| x.0.clone()).collect())
+    })
+    .clone()
+}
+
+/// Importa a música de teste uma vez, numa pasta temporária.
+fn ficha() -> (Ficha, Arc<Vec<Faixa>>) {
+    static F: OnceLock<(Ficha, Arc<Vec<Faixa>>)> = OnceLock::new();
+    F.get_or_init(|| {
+        let raiz = std::env::temp_dir().join(format!("multitrack-teste-{}", std::process::id()));
+        let b = Biblioteca::nova(raiz).unwrap();
+        let mut f = b.importa(&dir("../teste-rivais/musica-teste"), &|_| {}).unwrap().remove(0);
+        for (n, c) in [("Intro", 1), ("Verso 1", 5), ("Refrão", 21), ("Verso 2", 29), ("Refrão", 45), ("Ponte", 53), ("Refrão", 69), ("Final", 85)] {
+            f.partes.push(Parte { nome: n.into(), ini: (c - 1) * 96000 });
+        }
+        let a = b.abre(&f).unwrap();
+        (f, a)
+    })
+    .clone()
+}
+
+struct Banco {
+    m: Motor,
+    tx: rtrb::Producer<Cmd>,
+    _lx: rtrb::Consumer<Lixo>,
+    som: Vec<f32>, // canal da esquerda no modo separado: click + guia
+    direita: Vec<f32>,
+}
+
+fn banco() -> Banco {
+    let (f, a) = ficha();
+    banco_de(f, a)
+}
+
+fn justas(f: &Ficha) -> Arc<Vec<Vec<f32>>> {
+    let (v, nomes) = vozes();
+    Arc::new(crate::vozes::ajusta(&v, &crate::vozes::numeros(&nomes), f.batida(), f.tempos))
+}
+
+fn banco_de(f: Ficha, a: Arc<Vec<Faixa>>) -> Banco {
+    let (v, nomes) = vozes();
+    let (mut tx, rx) = rtrb::RingBuffer::new(64);
+    let (lt, lx) = rtrb::RingBuffer::new(64);
+    let num = crate::vozes::numeros(&nomes);
+    let p = Arc::new(Painel::default());
+    p.saida.store(1, Relaxed);
+    let m = Motor::novo(p, v, num, rx, lt);
+    let mus = f.monta(a, &nomes, justas(&f));
+    tx.push(Cmd::Carrega(Arc::new(mus), false)).ok();
+    let mut b = Banco { m, tx, _lx: lx, som: vec![], direita: vec![] };
+    b.m.painel.calado[1].store(true, Relaxed); // guia sintetizada da música de teste
+    b.anda(0.05);
+    b
+}
+
+impl Banco {
+    fn anda(&mut self, s: f64) {
+        let mut falta = (s * SR) as usize;
+        let mut buf = [0f32; 960];
+        while falta > 0 {
+            let n = falta.min(480);
+            self.m.preenche(&mut buf[..n * 2], 2);
+            for q in buf[..n * 2].chunks(2) {
+                self.som.push(q[0]);
+                self.direita.push(q[1]);
+            }
+            falta -= n;
+        }
+    }
+    fn manda(&mut self, c: Cmd) {
+        self.tx.push(c).ok().unwrap();
+    }
+    fn voz(&self, i: usize) -> String {
+        vozes().1[i].clone()
+    }
+    fn falas(&self, t0: i64) -> Vec<(String, f64)> {
+        self.m.diario.iter().map(|(v, t)| (self.voz(*v), ((t - t0) as f64 / 48.0).round() / 1000.0)).collect()
+    }
+}
+
+fn ataques(d: &[f32], lim: f32) -> Vec<usize> {
+    let (mut o, mut quieto) = (vec![], 100000);
+    for (i, v) in d.iter().enumerate() {
+        if v.abs() > lim {
+            if quieto > 7000 {
+                o.push(i)
+            }
+            quieto = 0
+        } else {
+            quieto += 1
+        }
+    }
+    o
+}
+
+#[test]
+fn importa_e_acha_andamento() {
+    let (f, a) = ficha();
+    assert_eq!((f.bpm, f.tempos, f.faixas.len()), (120.0, 4, 14));
+    assert!(f.inicio.abs() < 100.0, "inicio {}", f.inicio);
+    assert!(f.faixas[0].fones && f.faixas[1].fones && f.faixas[1].mudo && !f.faixas[2].fones);
+    assert!(f.faixas.iter().all(|x| x.canais == 1));
+    assert!((f.duracao - 180 * 48000).abs() < 480 * 100, "duracao {}", f.duracao);
+    assert_eq!(a.len(), 14);
+}
+
+#[test]
+fn saltos_sem_perder_o_tempo() {
+    let mut b = banco();
+    b.m.painel.guia.store(false, Relaxed); // só click na esquerda
+    b.manda(Cmd::Toca);
+    b.anda(1.3);
+    for k in [5, 2, 7, 0, 3, 3, 6, 1, 4] {
+        b.manda(Cmd::Pula(k));
+        b.anda(4.7);
+    }
+    let on = ataques(&b.som, 0.02);
+    let iv: Vec<i64> = on.windows(2).map(|w| w[1] as i64 - w[0] as i64).collect();
+    assert!(iv.len() > 80, "{}", iv.len());
+    assert!(iv.iter().all(|x| (x - 24000).abs() <= 48), "fora do tempo: {:?}", iv.iter().filter(|x| (**x - 24000).abs() > 48).collect::<Vec<_>>());
+}
+
+#[test]
+fn guia_anuncia_um_compasso_antes() {
+    let mut b = banco();
+    b.manda(Cmd::Toca);
+    b.anda(0.5);
+    let t0 = b.m.seg_t;
+    b.manda(Cmd::Pula(5));
+    b.anda(4.0);
+    assert_eq!(b.m.k, 5);
+    // a troca cai na grade medida no click, que pode começar algumas amostras depois do zero
+    let ini = ficha().0.inicio;
+    println!("inicio medido: {ini} amostras");
+    assert!(ini.abs() < 48.0 && ((b.m.seg_t - t0) as f64 - 4.0 * 48000.0 - ini).abs() <= 1.0, "{} {ini}", b.m.seg_t - t0);
+    assert_eq!(b.falas(t0), vec![("ponte".into(), 2.0), ("tres".into(), 3.0), ("quatro".into(), 3.5)]);
+}
+
+#[test]
+fn cancelar_salto_segue_a_musica() {
+    let mut b = banco();
+    b.manda(Cmd::Toca);
+    b.anda(0.5);
+    let t0 = b.m.seg_t;
+    b.manda(Cmd::Pula(5));
+    b.anda(2.2); // já anunciou
+    b.manda(Cmd::Pula(5));
+    b.anda(3.0);
+    assert_eq!(b.m.k, 0);
+    b.anda(3.0);
+    assert_eq!((b.m.k, b.m.seg_t - t0), (1, 8 * 48000));
+}
+
+#[test]
+fn salto_no_ultimo_compasso_ainda_vale() {
+    let mut b = banco();
+    b.manda(Cmd::Toca);
+    b.anda(6.7); // o verso já foi anunciado para o segundo 8
+    b.manda(Cmd::Pula(2));
+    b.anda(1.6);
+    assert_eq!(b.m.k, 2);
+    assert_eq!(b.falas(b.m.seg_t).last().unwrap().1 < 0.0, true);
+}
+
+#[test]
+fn repetir_contar_e_terminar() {
+    let mut b = banco();
+    b.m.painel.contar.store(1, Relaxed);
+    b.m.painel.repetir.store(true, Relaxed);
+    b.manda(Cmd::Toca);
+    b.anda(0.01);
+    let t0 = b.m.seg_t;
+    let n: Vec<_> = b.falas(t0);
+    assert_eq!(n, vec![("um".into(), -2.0), ("dois".into(), -1.5), ("tres".into(), -1.0), ("quatro".into(), -0.5)]);
+    b.anda(11.0);
+    assert_eq!((b.m.k, b.m.seg_t - t0), (0, 8 * 48000));
+    b.m.painel.repetir.store(false, Relaxed);
+    let fim = b.m.m.as_ref().unwrap().duracao();
+    b.manda(Cmd::Vai(fim - 48000));
+    b.anda(1.2);
+    assert!(!b.m.tocando && b.m.posicao() == 0);
+}
+
+#[test]
+fn separado_nao_vaza_click_para_a_igreja() {
+    let mut b = banco();
+    for c in 2..14 {
+        b.m.painel.calado[c].store(true, Relaxed);
+    }
+    b.anda(0.2);
+    b.direita.clear();
+    b.manda(Cmd::Toca);
+    b.anda(8.5);
+    assert!(b.direita.iter().all(|v| *v == 0.0));
+    assert!(b.som.iter().any(|v| v.abs() > 0.05));
+}
+
+#[test]
+fn fade_some_e_pausa() {
+    let mut b = banco();
+    b.manda(Cmd::Toca);
+    b.anda(2.0);
+    b.manda(Cmd::Fade);
+    b.anda(4.2);
+    assert!(!b.m.tocando);
+    let p = b.m.posicao();
+    assert!((p - 6 * 48000).abs() < 9600, "{p}");
+    b.som.clear();
+    b.anda(0.5);
+    assert!(b.som.iter().all(|v| *v == 0.0));
+}
+
+#[test]
+fn sem_estalo_nas_emendas() {
+    // com seno contínuo nas faixas, a emenda não pode criar degrau maior que o do próprio som
+    let mut b = banco();
+    b.m.painel.calado[0].store(true, Relaxed);
+    b.m.painel.guia.store(false, Relaxed);
+    for c in 2..14 {
+        b.m.painel.calado[c].store(c != 10, Relaxed); // só o pad sustentado
+    }
+    b.manda(Cmd::Toca);
+    b.anda(1.0);
+    b.direita.clear();
+    b.anda(0.8);
+    let degrau = |d: &[f32]| d.windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    let normal = degrau(&b.direita);
+    b.direita.clear();
+    for k in [3, 6, 1] {
+        b.manda(Cmd::Pula(k));
+        b.anda(4.0);
+    }
+    assert!(degrau(&b.direita) < normal * 2.5, "{} x {}", degrau(&b.direita), normal);
+}
+
+#[test]
+fn click_em_tres_com_silencio_antes() {
+    let mut d = vec![0f32; 48000 * 40];
+    let passo = 48000.0 * 60.0 / 87.5;
+    for k in 0..50 {
+        let i = (30000.0 + k as f64 * passo) as usize;
+        let fr = if k % 3 == 2 { 1800.0 } else { 1000.0 };
+        for j in 0..1500 {
+            d[i + j] = (j as f32 * fr * 6.2832 / 48000.0).cos() * (-(j as f32) / 300.0).exp() * 0.7;
+        }
+    }
+    let c = acha_click(&d, 1).unwrap();
+    assert!((c.bpm - 87.5).abs() < 0.01, "{c:?}");
+    assert_eq!(c.tempos, 3);
+    assert!((c.inicio - (30000.0 + 2.0 * passo)).abs() < 50.0, "{c:?}");
+}
+
+fn com_guias(g: &[(&str, i64)]) -> Banco {
+    let (mut f, a) = ficha();
+    f.guias = g.iter().map(|(v, c)| Guia { voz: v.to_string(), ini: (c - 1) * 96000 }).collect();
+    banco_de(f, a)
+}
+
+#[test]
+fn guia_no_compasso_fala_um_antes() {
+    // guitarra entra no compasso 4: no 3 a voz diz "entra guitarra, três, quatro"
+    let mut b = com_guias(&[("entra-guitarra", 4)]);
+    b.manda(Cmd::Toca);
+    b.anda(0.1);
+    let t0 = b.m.seg_t;
+    b.anda(8.0);
+    let f = b.falas(t0);
+    println!("{f:?}");
+    assert_eq!(f[0].0, "entra-guitarra");
+    assert!(f[0].1 <= 4.0 && f[0].1 > 3.7, "{f:?}");
+    assert_eq!(&f[1..3], &[("tres".into(), 5.0), ("quatro".into(), 5.5)]);
+    assert_eq!(f[3].0, "verso-1"); // a parte seguinte continua sendo avisada
+}
+
+#[test]
+fn guia_junto_com_a_parte_fala_as_duas() {
+    let mut b = com_guias(&[("entra-voz", 5), ("segura", 3), ("entra-bateria", 1)]);
+    b.m.painel.contar.store(2, Relaxed);
+    b.manda(Cmd::Toca);
+    b.anda(0.01);
+    let t0 = b.m.seg_t;
+    b.anda(12.5);
+    let f = b.falas(t0);
+    println!("{f:?}");
+    let nomes: Vec<_> = f.iter().map(|x| x.0.as_str()).collect();
+    assert_eq!(nomes, ["um", "dois", "tres", "quatro", "entra-bateria", "segura", "tres", "quatro", "verso-1", "entra-voz"]);
+    assert_eq!((f[0].1, f[1].1), (-4.0, -3.0));
+    let fala = |i: usize| b.m.m.as_ref().unwrap().vozes[b.m.diario[i].0].len() as f64 / 48000.0;
+    // nenhuma fala atravessa a seguinte nem a entrada
+    assert!(f[8].1 + fala(8) <= f[9].1 && f[9].1 + fala(9) <= 8.0, "{f:?}");
+}
+
+#[test]
+fn contagem_nao_embola() {
+    for bpm in [90.0, 120.0, 160.0, 190.0] {
+        let (mut f, a) = ficha();
+        f.bpm = bpm;
+        f.partes.clear();
+        let mut b = banco_de(f, a);
+        b.m.painel.contar.store(1, Relaxed);
+        b.manda(Cmd::Toca);
+        b.anda(0.01);
+        let v = &b.m.m.as_ref().unwrap().vozes;
+        for w in b.m.diario.windows(2) {
+            assert!(w[0].1 + (v[w[0].0].len() as i64) < w[1].1, "embolou a {bpm}");
+        }
+        assert_eq!(b.m.diario.len(), 4);
+    }
+}
+
+#[test]
+fn click_do_app_no_tempo() {
+    let mut b = banco();
+    b.m.painel.calado[0].store(true, Relaxed); // sem o click que veio na música
+    b.m.painel.guia.store(false, Relaxed);
+    b.m.painel.click.store(true, Relaxed);
+    b.m.painel.click_conta.store(true, Relaxed);
+    b.m.painel.contar.store(1, Relaxed);
+    b.m.painel.calado[GUIA].store(true, Relaxed);
+    b.anda(0.2);
+    b.som.clear();
+    b.manda(Cmd::Toca);
+    b.anda(3.3);
+    for k in [5, 2, 7, 3] {
+        b.manda(Cmd::Pula(k));
+        b.anda(4.7);
+    }
+    let on = ataques(&b.som, 0.05);
+    assert!(on.len() > 40, "{}", on.len());
+    assert!(on[0] < 700, "contagem sem click: {}", on[0]);
+    assert!(on.windows(2).all(|w| (w[1] as i64 - w[0] as i64 - 24000).abs() <= 12), "{on:?}");
+}
+
+#[test]
+fn salto_no_fim_da_parte() {
+    let mut b = banco();
+    b.m.painel.salto.store(1, Relaxed);
+    b.manda(Cmd::Toca);
+    b.anda(0.5);
+    let t0 = b.m.seg_t;
+    b.manda(Cmd::Pula(5));
+    b.anda(7.0);
+    assert_eq!(b.m.k, 0);
+    b.anda(1.0);
+    assert_eq!(b.m.k, 5);
+    assert!((b.m.seg_t - t0 - 8 * 48000).abs() < 4);
+}
+
+#[test]
+fn andamento_pela_bateria() {
+    let (f, a) = ficha();
+    let ini = std::time::Instant::now();
+    let c = acha_tempo(&a, &f, None).unwrap();
+    println!("{c:?} em {:?}", ini.elapsed());
+    assert_eq!(c.bpm, 120.0);
+    assert!(c.inicio.abs() < 1.0);
+}
+
+/// Uma hora de culto com 28 faixas, o mais rápido que der. `cargo test --release -- --ignored`
+#[test]
+#[ignore]
+fn uma_hora_sem_falha() {
+    let (f, _) = ficha();
+    let raiz = std::env::temp_dir().join(format!("multitrack-teste-{}", std::process::id()));
+    let bib = Biblioteca { raiz };
+    let mut dobro = f.clone();
+    dobro.faixas.extend(f.faixas.clone());
+    let a = bib.abre(&dobro).unwrap();
+    let mut b = banco();
+    let (_, nomes) = vozes();
+    b.manda(Cmd::Carrega(Arc::new(dobro.monta(a, &nomes, justas(&dobro))), false));
+    b.m.painel.repetir.store(true, Relaxed);
+    b.manda(Cmd::Toca);
+    let ini = std::time::Instant::now();
+    let (mut pior, mut buf) = (0u128, [0f32; 960]);
+    for i in 0..3600 * 100 {
+        if i % 1300 == 0 {
+            b.manda(Cmd::Pula((i / 1300) % 8));
+        }
+        let t = std::time::Instant::now();
+        b.m.preenche(&mut buf, 2);
+        pior = pior.max(t.elapsed().as_micros());
+        assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+        assert!(b.m.tocando);
+    }
+    println!("1 h com 28 faixas em {:.1} s; pior bloco de 10 ms: {} us", ini.elapsed().as_secs_f64(), pior);
+}
+
+/// Multitrack comprada de verdade: só roda onde a pasta existe.
+#[test]
+#[ignore]
+fn multitrack_de_verdade() {
+    let p = dir("../Melhor Lugar-Melhor Lugar-Eb-74.00bpm");
+    if !p.exists() {
+        return;
+    }
+    let raiz = std::env::temp_dir().join(format!("multitrack-real-{}", std::process::id()));
+    let b = Biblioteca::nova(raiz.clone()).unwrap();
+    let t = std::time::Instant::now();
+    let v = b.importa(&p, &|_| {}).unwrap();
+    println!("importou em {:?}", t.elapsed());
+    assert_eq!(v.len(), 1);
+    let mut f = v[0].clone();
+    assert_eq!((f.nome.as_str(), f.tom.as_str(), f.bpm, f.tempos, f.den), ("Melhor Lugar", "Eb", 148.0, 6, 8));
+    for x in &f.partes {
+        println!("{:>7.2} s  compasso {:.2}  {}", x.ini as f64 / SR, (x.ini as f64 - f.comeco()) / f.batida() / 6.0 + 1.0, x.nome);
+    }
+    assert_eq!(f.partes.len(), 19);
+    // o andamento do projeto tem que bater com a faixa de click
+    let i = f.faixas.iter().position(|x| x.nome.contains("Click")).unwrap();
+    let a = b.abre(&f).unwrap();
+    let click: Vec<f32> = (0..a[i].quadros.min(48000 * 320)).map(|q| a[i].ler(q).0).collect();
+    let c = acha_click(&click, 1).unwrap();
+    println!("click: {c:?}");
+    assert!((c.bpm - f.bpm).abs() < 0.05);
+    let d = (c.inicio - f.comeco()).rem_euclid(f.batida());
+    println!("fase: {:.1} ms", d.min(f.batida() - d) / 48.0);
+    assert!(d.min(f.batida() - d) < 480.0);
+    drop(a);
+    f.semis = -2;
+    let t = std::time::Instant::now();
+    b.prepara_tom(&f, &|_| {}).unwrap();
+    println!("tom em {:?}; ficam: {:?}", t.elapsed(), f.faixas.iter().filter(|x| x.fica()).map(|x| &x.nome).collect::<Vec<_>>());
+    let a = b.abre(&f).unwrap();
+    assert!(a.iter().zip(&f.faixas).all(|(x, y)| x.quadros == y.quadros));
+    let _ = (std::mem::drop(a), std::fs::remove_dir_all(raiz));
+}

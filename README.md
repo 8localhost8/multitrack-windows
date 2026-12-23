@@ -1,0 +1,93 @@
+<p align="center"><img src="docs/imagens/capa.svg" alt="Multitrack: suas faixas, click e voz guia em português, no Windows" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/8localhost8/multitrack-windows/releases/latest"><img src="https://img.shields.io/github/v/release/8localhost8/multitrack-windows?label=vers%C3%A3o&color=1fe5a6&style=flat-square" alt="Versão"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20e%2011-12bcd8?style=flat-square" alt="Windows 10 e 11">
+  <img src="https://img.shields.io/badge/feito%20com-Rust%20e%20Tauri-f5265f?style=flat-square" alt="Feito com Rust e Tauri">
+  <img src="https://img.shields.io/badge/situa%C3%A7%C3%A3o-em%20teste-f5c518?style=flat-square" alt="Em teste">
+</p>
+
+<p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe">⬇️ Baixar o instalador</a></b></p>
+
+Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confira as partes e toque. Uma voz em português avisa o que vem: *"Refrão... três, quatro"*.
+
+![Tela principal tocando uma música](docs/imagens/tela.png)
+
+## O que ele faz
+
+| | |
+|---|---|
+| 🎚️ **Mixer simples** | Volume, mudo, solo e lado (esquerda ou direita) em cada faixa |
+| 🗣️ **Voz guia em português** | Fala a parte um compasso antes e conta a entrada |
+| ⏭️ **Salto no tempo certo** | Toque em uma parte e a música vai para ela na virada do compasso |
+| 🪄 **Partes automáticas** | Lê o projeto do Ableton que vem na multitrack ou ouve a faixa guia |
+| 🎼 **Tom e velocidade** | Muda um sem mexer no outro |
+| 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones |
+| 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
+| 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
+| 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
+| 📺 **Holyrics** | A letra acompanha a música (testado só com um servidor simulado) |
+
+<table>
+<tr><td width="70%"><img src="docs/imagens/edicao.png" alt="Edição de guias por compasso"></td><td rowspan="2"><img src="docs/imagens/celular.png" alt="Controle pelo celular"></td></tr>
+<tr><td><img src="docs/imagens/escuro.png" alt="Tela escura"></td></tr>
+</table>
+
+## Instalar
+
+1. Baixe o **[Instalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe)** e abra.
+2. Clique em **Instalar**. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
+3. Abra pelo menu Iniciar ou pela área de trabalho.
+
+Não pede senha de administrador. Para atualizar, abra o instalador de novo. Para remover, use **Configurações > Aplicativos**: suas músicas ficam.
+
+> [!NOTE]
+> O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.
+
+## Primeiros passos
+
+1. Em **Saídas**, escolha onde o som vai sair.
+2. Arraste a pasta da música para a janela (WAV, MP3, M4A, FLAC, OGG ou AIFF). Se for um zip, extraia antes.
+3. Ligue o **Click** e confira se o BPM bate.
+4. Aperte play e toque em uma parte para saltar.
+
+| Tecla | Faz |
+|---|---|
+| `Espaço` | Tocar e pausar |
+| `1` a `9` | Saltar para a parte |
+| `R` · `F` · `C` | Repetir · Fade · Click |
+
+> [!WARNING]
+> Versão de teste. Faça um ensaio inteiro antes de usar em culto ou show.
+
+## Ainda não faz
+
+Pedal, ASIO e click próprio seguindo música com andamento que varia.
+
+<details>
+<summary><b>Compilar do código</b></summary>
+
+Precisa do [Rust](https://rustup.rs) e do [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) no `PATH`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File compilar.ps1
+```
+
+O programa e o instalador saem na pasta `lancamento`.
+
+| Pasta | O que tem |
+|---|---|
+| `app/src` | Motor de som, importação, rede e Holyrics (Rust) |
+| `app/ui` | Tela (HTML, CSS e JavaScript) |
+| `app/vozes` | Voz guia |
+| `instalador` | Instalador (Rust) |
+
+</details>
+
+## Privacidade
+
+As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada para fora. O controle pelo celular começa desligado e só funciona com o PIN.
+
+## Créditos
+
+Tom e velocidade: [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT). Janela: [Tauri](https://tauri.app). Este projeto não tem ligação com Ableton, Holyrics nem com lojas de multitracks. Use músicas que você tem direito de tocar.

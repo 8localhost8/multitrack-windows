@@ -1,0 +1,13 @@
+# só entra o que está liberado aqui: músicas e material de estudo ficam de fora
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/compilar.ps1
+!/app
+!/instalador
+!/docs
+/docs/*
+!/docs/imagens
+target/
+/app/gen/
