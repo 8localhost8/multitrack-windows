@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/imagens/capa.svg" alt="Multitrack: suas faixas, click e voz guia em português, no Windows" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/8localhost8/multitrack-windows/releases/latest"><img src="https://img.shields.io/github/v/release/8localhost8/multitrack-windows?label=vers%C3%A3o&color=1fe5a6&style=flat-square" alt="Versão"></a>
+  <a href="https://github.com/8localhost8/multitrack-windows/releases/latest"><img src="https://img.shields.io/github/v/release/8localhost8/multitrack-windows?label=vers%C3%A3o&color=1fe5a6&style=flat-square&cacheSeconds=3600" alt="Versão"></a>
   <img src="https://img.shields.io/badge/Windows-10%20e%2011-12bcd8?style=flat-square" alt="Windows 10 e 11">
   <img src="https://img.shields.io/badge/feito%20com-Rust%20e%20Tauri-f5265f?style=flat-square" alt="Feito com Rust e Tauri">
   <img src="https://img.shields.io/badge/situa%C3%A7%C3%A3o-em%20teste-f5c518?style=flat-square" alt="Em teste">
