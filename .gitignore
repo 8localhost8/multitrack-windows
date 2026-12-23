@@ -1,14 +1,16 @@
-# só entra o que está liberado aqui: músicas e material de estudo ficam de fora
+# só entra o que está liberado aqui
 /*
 !/.gitignore
 !/.gitattributes
 !/README.md
 !/compilar.ps1
-!/app
 !/instalar.ps1
 !/Instalar-Multitrack.cmd
-!/docs
-/docs/*
-!/docs/imagens
+!/app
+!/Multitrack
+
+# sobras que nunca sobem
 target/
 /app/gen/
+/Multitrack/*-antigo.exe
+/docs/
