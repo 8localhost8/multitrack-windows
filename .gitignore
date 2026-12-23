@@ -5,7 +5,8 @@
 !/README.md
 !/compilar.ps1
 !/app
-!/instalador
+!/instalar.ps1
+!/Instalar-Multitrack.cmd
 !/docs
 /docs/*
 !/docs/imagens
