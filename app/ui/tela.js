@@ -1,4 +1,4 @@
-const PC=!!window.__TAURI__,LENTOS=['importa','abre','faixa','tom','acha_andamento','aparelhos','rede','holy','holy_procura','holy_letra','veloc','ouve_guia','capa','voz','pacote','cria','soma','tira_faixa','apaga'];
+const PC=!!window.__TAURI__,LENTOS=['importa','abre','faixa','tom','acha_andamento','aparelhos','rede','holy','holy_procura','holy_letra','veloc','ouve_guia','capa','voz','pacote','cria','soma','tira_faixa','apaga','ondas'];
 // no navegador os comandos vão pela rede, um de cada vez para chegarem na ordem
 let pin='',fila=Promise.resolve();const EU=PC?'pc':'w'+Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>b.toString(36)).join('');
 async function manda(c,v){const r=await fetch('/api/'+c,{method:'POST',headers:{'x-pin':pin,'x-eu':EU},body:JSON.stringify(v)});if(r.status===401||r.status===429){pedePin(await r.text());throw 'Sem o PIN'}if(!r.ok)throw await r.text();return r.json()}
@@ -119,23 +119,23 @@ listen('tauri://drag-enter',()=>$('#solta').hidden=false);listen('tauri://drag-l
 // ---------- compassos
 const comp=()=>{const v=rasc||m;return v?.bpm?SR*60/v.bpm*v.tempos:0};
 const base=()=>{const v=rasc||m,c=comp();if(!c)return 0;const x=((v.inicio%c)+c)%c;return c-x<480?x-c:x};
-const barraDe=q=>Math.floor((q-base())/comp()+.01)+1,barraQ=n=>Math.max(0,Math.round(base()+(n-1)*comp())),primeira=()=>base()>comp()*.05?0:1,ultima=()=>Math.max(1,barraDe(m.duracao-SR/10));
+const barraDe=q=>Math.floor((q-base())/comp()+.01)+1,barraQ=n=>Math.max(0,Math.round(base()+(n-1)*comp())),primeira=()=>base()>comp()*.05?0:1,ultima=()=>Math.max(1,barraDe(dur()-SR/10));
 const noArquivo=p=>{for(const k of ordem()){const b=blocos()[k],l=b.fim-b.ini;if(p<l)return b.ini+p;p-=l}return 0};
 // compasso escolhido: parado, o da agulha; tocando, o começo mais perto
 const barraSel=()=>{const q=est.pos;return Math.min(ultima(),Math.max(primeira(),est.tocando?Math.round((q-base())/comp())+1:barraDe(q)))};
 // ---------- onda
-const vista=()=>rasc?.v||m,ordem=()=>vista()?.ordemCerta||[],blocos=()=>vista()?.blocos||[];
-const largo=()=>rasc&&modo!=='ordem'&&comp()&&zoomEd;let zoomEd=true;
+const vista=()=>rasc?.v||m,dur=()=>vista()?.duracao||1,ordem=()=>vista()?.ordemCerta||[],blocos=()=>vista()?.blocos||[];
+const largo=()=>rasc&&modo!=='ordem'&&modo!=='faixas'&&comp()&&zoomEd;let zoomEd=true;
 function desenha(){const cv=$('#cv'),d=$('#dentro'),chips=$('#chips');d.style.width=largo()?Math.max($('#onda').clientWidth,Math.min(15000,ultima()*52))+'px':(rasc?1:zoom)*100+'%';$('#zoom').setAttribute('aria-pressed',rasc?!!largo():zoom>1);const W=d.clientWidth,H=d.clientHeight,r=devicePixelRatio;cv.width=W*r;cv.height=H*r;chips.replaceChildren();if(!m){$('#partes').replaceChildren();return}
   const g=cv.getContext('2d'),its=ordem().map(i=>blocos()[i]),tot=its.reduce((s,i)=>s+i.fim-i.ini,0);g.scale(r,r);let x=0;const bs=[],C=comp(),pb=C/tot*W,cada=[1,2,4,8,16,32].find(k=>pb*k>30)||64,guias=(rasc||m).guias||[];
   its.forEach((it,i)=>{const w=(it.fim-it.ini)/tot*W,t=tipoDe(it.nome),[c,f]=COR[t?.[2]||'nada'];g.fillStyle=f;g.fillRect(x,0,w,H);g.fillStyle=c;const a=it.ini/2400,z=it.fim/2400;
-    for(let p=0;p<w;p+=2){const de=Math.floor(a+(z-a)*p/w),ate=Math.max(de+1,Math.floor(a+(z-a)*(p+2)/w));let q=0;for(let j=de;j<ate;j++)q=Math.max(q,m.picos[j]||0);const h=Math.max(2,q/255*(H-(CEL?40:60)));g.fillRect(x+p,(H+16)/2-h/2,1.6,h)}
+    for(let p=0;p<w;p+=2){const de=Math.floor(a+(z-a)*p/w),ate=Math.max(de+1,Math.floor(a+(z-a)*(p+2)/w));let q=0;for(let j=de;j<ate;j++)q=Math.max(q,vista().picos[j]||0);const h=Math.max(2,q/255*(H-(CEL?40:60)));g.fillRect(x+p,(H+16)/2-h/2,1.6,h)}
     if(C){g.font='600 11px "Segoe UI",sans-serif';for(let n=barraDe(it.ini);n<=barraDe(it.fim-1);n++){const px=x+(barraQ(n)-it.ini)/tot*W;if(n<1||px<x-1)continue;const num=(n-1)%cada===0;if(pb>5||num){g.fillStyle=num?'#12333a80':'#12333a30';g.fillRect(px,num?30:H-18,1,H)}if(num&&px+18<x+w){g.fillStyle='#12333a';g.fillText(n,px+3,H-4)}}
       guias.forEach((u,gi)=>{if(u.ini<it.ini-1000||u.ini>=it.fim-1000)return;const px=Math.max(0,x+(u.ini-C-it.ini)/tot*W),t=FALA[u.voz]||u.voz,cabe=pb*2>t.length*7+14||pb>40,e=novo('span',{textContent:cabe?t:'',className:cabe?'':'so'});e.style.left=px+2+'px';const pr=guias[gi+1];if(pr&&cabe)e.style.maxWidth=Math.max(14,(pr.ini-u.ini)/tot*W-3)+'px';if(rasc&&modo!=='ordem'){e.classList.add('pega');e.title='Clique e aperte Delete para apagar';ligaPeca(e,'guia',u,tot/W)}chips.append(e)})}
     if(rasc&&modo==='letra')rasc.letra.marcas.forEach(u=>{if(u.ini<it.ini||u.ini>=it.fim)return;const e=novo('span',{className:'letra pega',textContent:u.slide+1,title:rasc.letra.slides[u.slide]?.texto||''});e.style.left=(u.ini-it.ini)/tot*W+x+'px';ligaPeca(e,'letra',u,tot/W);chips.append(e)});
     const b=novo('button');b.style.cssText=`left:${x/W*100}%;width:${w/W*100}%`;const curto=t?.[1]||'';const s=novo('span',{textContent:w>it.nome.length*9+30?it.nome:w>curto.length*10+16?curto:''});if(!s.textContent)s.hidden=true;b.append(s);if(rasc&&modo!=='ordem'){const pt=rasc.partes.find(p=>p.ini===it.ini)||(rasc.partes.length?{nome:it.nome,ini:0,vaga:true}:null);if(pt){if(!s.textContent){s.textContent='·';s.hidden=false}s.classList.add('pega');s.title='Clique e aperte Delete para apagar';b.peca=pt;ligaPeca(s,'parte',pt,tot/W)}}b.title=it.nome;b.setAttribute('aria-label',(rasc?'Escolher ':'Ir para ')+it.nome);
-    b.onclick=e=>{if(rasc&&modo!=='ordem'&&e.target.closest('.pega'))return;if(!rasc)faz('pula',i);else if(modo==='ordem'){sel=i;marca()}else{solta();const o=$('#dentro').getBoundingClientRect(),q=(e.clientX-o.left)/o.width*m.duracao;faz('vai',comp()?barraQ(barraDe(q)):naGrade(q))}};bs.push(b);x+=w});
-  $('#partes').replaceChildren(...bs);marca()}
+    b.onclick=e=>{if(rasc&&modo!=='ordem'&&e.target.closest('.pega'))return;if(!rasc)faz('pula',i);else if(modo==='ordem'){sel=i;marca()}else{solta();const o=$('#dentro').getBoundingClientRect(),q=(e.clientX-o.left)/o.width*dur();faz('vai',comp()?barraQ(barraDe(q)):naGrade(q))}};bs.push(b);x+=w});
+  $('#partes').replaceChildren(...bs);marca();desenhaFx()}
 function marca(){[...$('#partes').children].forEach((b,i)=>{b.classList.toggle('atual',i===est.atual&&!(rasc&&modo==='ordem'));b.classList.toggle('fila',!rasc&&est.fila===i);b.classList.toggle('sel',!!rasc&&(modo==='ordem'?sel===i:!!pego&&(b.peca===pego.x||!!pego.x.vaga&&!!b.peca?.vaga)))});document.querySelectorAll('#chips .pega').forEach(e=>e.classList.toggle('sel',e.peca===pego?.x));
   if(rasc){const it=blocos()[ordem()[sel]];if(modo==='letra')pintaLetra();$('#edsel').textContent=it?it.nome:'Toque em uma parte';document.querySelectorAll('[data-ed]').forEach(b=>b.disabled=!it);$('#apaga').disabled=pego?.t!=='parte'&&marcaAqui()<0;pintaPasso()}
   $('#playico').setAttribute('d',est.tocando?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 4l13 8-13 8z');$('#play').setAttribute('aria-label',est.tocando?'Pausar':'Tocar');$('#fade').setAttribute('aria-pressed',!!est.sumindo)}
@@ -143,8 +143,8 @@ function marca(){[...$('#partes').children].forEach((b,i)=>{b.classList.toggle('
 // ---------- editar partes
 // peça = uma guia ou uma parte: clique escolhe, arrastar muda de compasso, Delete apaga
 const solta=()=>{if(pego){pego=null;passoFoi='';marca()}};
-const lembra=()=>{voltas.push(JSON.stringify([rasc.partes,rasc.guias,rasc.ordem,rasc.letra]));if(voltas.length>100)voltas.shift();$('#desfaz').disabled=false};
-function desfaz(){const v=voltas.pop();if(!v)return;[rasc.partes,rasc.guias,rasc.ordem,rasc.letra]=JSON.parse(v);pego=null;sel=null;passoFoi='';$('#desfaz').disabled=!voltas.length;previa()}
+const lembra=()=>{voltas.push(JSON.stringify([rasc.partes,rasc.guias,rasc.ordem,rasc.letra,rasc.cortes]));if(voltas.length>100)voltas.shift();$('#desfaz').disabled=false};
+function desfaz(){const v=voltas.pop();if(!v)return;[rasc.partes,rasc.guias,rasc.ordem,rasc.letra,rasc.cortes]=JSON.parse(v);pego=null;sel=null;passoFoi='';$('#desfaz').disabled=!voltas.length;previa()}
 $('#desfaz').onclick=desfaz;
 const ABA={guia:'guia',parte:'marca',letra:'letra'};
 async function pega(t,x){const q=ABA[t];if(modo!==q)await aba(q);if(!rasc)return;pego={t,x};passoFoi='';if(!est.tocando)faz('vai',x.ini);marca()}
@@ -164,16 +164,16 @@ function ligaPeca(el,t,x,porPx){el.peca=x;let x0=null,q=x.ini;
     q=barraQ(n);if(q<4800)q=0;el.style.transform=`translateX(${(q-x.ini)/porPx}px)`;el.classList.add('indo');$('#compN').textContent='Compasso '+n;passoFoi=''};
   el.onpointerup=e=>{if(x0==null)return;x0=null;el.classList.remove('indo');el.style.transform='';if(q!==x.ini&&!est.tocando)movePeca(t,x,q);else pega(t,x)};
   el.onpointercancel=()=>{x0=null;el.style.transform='';el.classList.remove('indo')}}
-function naGrade(q){q=Math.max(0,Math.min(m.duracao-SR/2,q));if(comp())q=barraQ(Math.max(primeira(),Math.round((q-base())/comp())+1));return q<4800?0:Math.round(q)}
-const dados=x=>({id:x.id,bpm:x.bpm,tempos:x.tempos,den:x.den,letra:x.letra,inicio:x.inicio,partes:x.partes,guias:x.guias||[],ordem:x.ordem});
+function naGrade(q){q=Math.max(0,Math.min(dur()-SR/2,q));if(comp())q=barraQ(Math.max(primeira(),Math.round((q-base())/comp())+1));return q<4800?0:Math.round(q)}
+const dados=x=>({id:x.id,bpm:x.bpm,tempos:x.tempos,den:x.den,letra:x.letra,inicio:x.inicio,partes:x.partes,guias:x.guias||[],ordem:x.ordem,cortes:x.cortes||cortesDe(x)});
 async function previa(){const d=dados(rasc);if(modo!=='ordem')d.ordem=[];const r=rasc;const v=await tenta(()=>invoke('muda',{m:d,salvar:false}));if(v&&rasc===r){rasc.v=v;desenha()}}
 const marcaAqui=()=>{if(!rasc)return-1;let k=-1;rasc.partes.forEach((p,i)=>{if(p.ini<=est.pos+2400&&(k<0||p.ini>rasc.partes[k].ini))k=i});return k};
 $('#editar').onclick=async()=>{if(rasc||!await tenta(async()=>{await invoke('edita',{sim:true});return true}))return;await faz('pausa');rasc={...dados(m),letra:structuredClone(m.letra),partes:m.partes.map(p=>({...p})),guias:(m.guias||[]).map(g=>({...g})),ordem:[...m.ordem]};organizar(false);sel=pego=null;voltas=[];$('#desfaz').disabled=true;document.body.classList.add('editando');aba(m.partes.length?'guia':'marca')};
 // partes pela faixa guia da própria multitrack
 $('#ouve').onclick=async()=>{const b=$('#ouve');b.disabled=true;b.textContent='Ouvindo a guia...';const r=await tenta(()=>invoke('ouve_guia',{id}));b.disabled=false;b.textContent='Achar pela guia';if(!r||!rasc)return;if(!r.partes.length)return aviso('Não reconheci as falas dessa guia. Marque as partes à mão.',6000);lembra();rasc.partes=r.partes;rasc.ordem=[];pego=null;previa();aviso(`${r.partes.length} partes achadas${r.nao?`, ${r.nao} falas que não reconheci`:''}. Confira e salve.`,7000)};
-const ABAS={marca:['#abaMarca','#edMarca','Apagar partes'],guia:['#abaGuia','#edGuia','Apagar guias'],ordem:['#abaOrdem','#edOrdem','Ordem original'],letra:['#abaLetra','#edLetra','Apagar trocas']};
-function aba(q){modo=q;sel=pego=null;passoFoi='';for(const k in ABAS){$(ABAS[k][0]).setAttribute('aria-pressed',k===q);$(ABAS[k][1]).hidden=k!==q}$('#original').textContent=ABAS[q][2];$('#passo').hidden=q==='ordem'||!comp();if(q==='letra')montaLetra();if(q==='guia'&&!comp())aviso('Para marcar guias, diga antes o andamento em BPM',6000);return previa()}
-$('#abaMarca').onclick=()=>aba('marca');$('#abaGuia').onclick=()=>aba('guia');$('#abaLetra').onclick=()=>aba('letra');$('#abaOrdem').onclick=async()=>{await faz('para');aba('ordem')};
+const ABAS={marca:['#abaMarca','#edMarca','Apagar partes'],guia:['#abaGuia','#edGuia','Apagar guias'],ordem:['#abaOrdem','#edOrdem','Ordem original'],letra:['#abaLetra','#edLetra','Apagar trocas'],faixas:['#abaFaixas','#edFaixas','Faixas no original']};
+function aba(q){modo=q;sel=pego=null;passoFoi='';for(const k in ABAS){$(ABAS[k][0]).setAttribute('aria-pressed',k===q);$(ABAS[k][1]).hidden=k!==q}$('#original').textContent=ABAS[q][2];$('#passo').hidden=q==='ordem'||!comp();document.body.classList.toggle('emFaixas',q==='faixas');if(q==='faixas')abreFaixas();if(q==='letra')montaLetra();if(q==='guia'&&!comp())aviso('Para marcar guias, diga antes o andamento em BPM',6000);return previa()}
+$('#abaMarca').onclick=()=>aba('marca');$('#abaGuia').onclick=()=>aba('guia');$('#abaLetra').onclick=()=>aba('letra');$('#abaFaixas').onclick=()=>aba('faixas');$('#abaOrdem').onclick=async()=>{await faz('para');aba('ordem')};
 const vaiBarra=async n=>{solta();await faz('pausa');faz('vai',barraQ(Math.min(ultima(),Math.max(primeira(),n))))};
 $('#compAnt').onclick=()=>vaiBarra(barraSel()-1);$('#compProx').onclick=()=>vaiBarra(barraSel()+1);
 const guiaEm=n=>rasc.guias.find(g=>Math.abs(g.ini-barraQ(n))<4800);
@@ -181,7 +181,7 @@ let grupo='Instrumentos',passoFoi='';
 const montaGrupos=()=>$('#gruposGuia').replaceChildren(...Object.keys(VOZES).map(k=>novo('button',{textContent:k,onclick:()=>{grupo=k;passoFoi='';botoesGuia();pintaPasso()}})));montaGrupos();
 function botoesGuia(){[...$('#gruposGuia').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===grupo));$('#botoesGuia').replaceChildren(...VOZES[grupo].map(([t,v])=>{const b=novo('button',{textContent:t,onclick:()=>{if(!comp())return aviso('Diga antes o andamento em BPM');const g0=pego?.t==='guia'?pego.x:null,q=g0?g0.ini:barraQ(barraSel()),g=g0||guiaEm(barraSel());lembra();rasc.guias=rasc.guias.filter(x=>x!==g);pego=null;if(g?.voz!==v){const x={voz:v,ini:q};rasc.guias.push(x);pego={t:'guia',x}}rasc.guias.sort((a,b)=>a.ini-b.ini);passoFoi='';previa()}});b.dataset.v=v;return b}))}
 botoesGuia();
-function pintaPasso(){const on=rasc&&modo!=='ordem'&&comp(),s=$('#barsel');s.hidden=!on;if(!on)return;const n=barraSel(),g=guiaEm(n),k=n+'|'+g?.voz+'|'+modo+'|'+$('#dentro').clientWidth;if(k===passoFoi)return;passoFoi=k;$('#compN').textContent=n<1?'Começo':'Compasso '+n;const W=$('#dentro').clientWidth;s.style.left=barraQ(n)/m.duracao*W+'px';s.style.width=comp()/m.duracao*W+'px';
+function pintaPasso(){const on=rasc&&modo!=='ordem'&&comp(),s=$('#barsel');s.hidden=!on;if(!on)return;const n=barraSel(),g=guiaEm(n),k=n+'|'+g?.voz+'|'+modo+'|'+$('#dentro').clientWidth;if(k===passoFoi)return;passoFoi=k;$('#compN').textContent=n<1?'Começo':'Compasso '+n;const W=$('#dentro').clientWidth;s.style.left=barraQ(n)/dur()*W+'px';s.style.width=comp()/dur()*W+'px';
   const d=$('#guiaDica');d.replaceChildren(novo('b',{textContent:`O que entra no compasso ${n}?`}),n>1?` A voz avisa no compasso ${n-1}`+(g?`: "${FALA[g.voz]}${aj.contaGuia&&rasc.tempos>2?', '+{3:'dois, três',4:'três, quatro',5:'quatro, cinco'}[rasc.tempos]||'':''}".`:'.'):' No começo da música, a voz avisa dentro da contagem.');
   [...$('#botoesGuia').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===g?.voz));$('#tiraGuia').disabled=!g&&pego?.t!=='guia'}
 $('#tiraGuia').onclick=()=>{const g=pego?.t==='guia'?pego.x:guiaEm(barraSel());if(!g)return;pego={t:'guia',x:g};apagaPego()};
@@ -189,11 +189,54 @@ $('#ouvir').onclick=async()=>{const n=barraSel();await faz('pausa');await faz('v
 $('#nomes').append(...PARTES.map(([n,,t])=>{const b=novo('button',{textContent:n,onclick:()=>{const q=pego?.t==='parte'?pego.x.ini:comp()?(x=>x<4800?0:x)(barraQ(barraSel())):naGrade(est.pos),j=rasc.partes.findIndex(p=>Math.abs(p.ini-q)<4800);lembra();const x={nome:n,ini:j>=0?rasc.partes[j].ini:q};if(j>=0)rasc.partes[j]=x;else{rasc.partes.push(x);rasc.ordem=[]}rasc.partes.sort((a,b)=>a.ini-b.ini);pego={t:'parte',x};previa()}});b.style.setProperty('--c',COR[t][0]);return b}));
 $('#apaga').onclick=()=>{const p=pego?.t==='parte'?pego.x:rasc.partes[marcaAqui()];if(!p)return;pego={t:'parte',x:p};apagaPego()};
 document.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const o=[...ordem()],a=b.dataset.ed,i=sel;if(a==='dup'){o.splice(i+1,0,o[i]);sel++}if(a==='tira'){if(o.length<2)return aviso('A música precisa de uma parte');o.splice(i,1);sel=null}const d=a==='esq'?-1:a==='dir'?1:0,j=i+d;if(d&&o[j]!=null){[o[i],o[j]]=[o[j],o[i]];sel=j}lembra();rasc.ordem=o;previa()});
-function sai(){invoke('edita',{sim:false}).catch(console.error);rasc=pego=null;voltas=[];pintaPasso();document.body.classList.remove('editando');desenha();cabeca();lista()}
-$('#original').onclick=()=>{lembra();pego=null;if(modo==='guia')rasc.guias=[];else if(modo==='letra')rasc.letra.marcas=[];else{if(modo==='marca')rasc.partes=[];rasc.ordem=[]}sel=null;passoFoi='';previa()};
+function sai(){invoke('edita',{sim:false}).catch(console.error);rasc=pego=null;voltas=[];pintaPasso();document.body.classList.remove('editando','emFaixas');desenha();cabeca();lista()}
+$('#original').onclick=()=>{lembra();pego=null;if(modo==='guia')rasc.guias=[];else if(modo==='letra')rasc.letra.marcas=[];else if(modo==='faixas')rasc.cortes=cortesDe({faixas:m.faixas.map(f=>({...f,corte:null}))});else{if(modo==='marca')rasc.partes=[];rasc.ordem=[]}sel=null;passoFoi='';previa()};
 $('#cancelar').onclick=async()=>{await faz('para');await tenta(()=>invoke('muda',{m:dados(m),salvar:false}));sai()};
-async function grava(d){const v=await tenta(()=>invoke('muda',{m:d,salvar:true}));if(v){m=comVolumes(v);Object.assign(res(id),{bpm:m.bpm,den:m.den,tempos:m.tempos,partes:m.partes.length});cabeca();desenha();lista()}return v}
+async function grava(d){const v=await tenta(()=>invoke('muda',{m:d,salvar:true}));if(v){m=comVolumes(v);Object.assign(res(id),{bpm:m.bpm,den:m.den,tempos:m.tempos,partes:m.partes.length,duracao:m.duracao});cabeca();desenha();lista()}return v}
 $('#salvar').onclick=async()=>{await faz('para');if(await grava(dados(rasc))){sai();aviso('Salvo')}};
+
+// ---------- faixas: mover e cortar, sem mexer no áudio
+// tudo aqui é contado na gravação original; `vel` leva para a velocidade em que a música toca
+const vel=()=>m.veloc||1,cortesDe=x=>x.faixas.map(f=>({arq:f.arq,desl:f.corte?.desl||0,de:f.corte?.de||0,ate:f.corte?.ate??f.quadros}));
+let ondas={},ondasDe=null,fxSel=null,fxZoom=1,fxGrade='compasso',fxT=1;const fxTelas={},MINIMO=4800;
+const corteDe=f=>rasc.cortes.find(c=>c.arq===f.arq)||{arq:f.arq,desl:0,de:0,ate:f.quadros},mexida=(f,c)=>c.desl!==0||c.de!==0||c.ate!==f.quadros;
+const hora=q=>{const c=Math.round(Math.max(0,q)/vel()/SR*100);return Math.floor(c/6000)+':'+String(Math.floor(c/100)%60).padStart(2,'0')+','+String(c%100).padStart(2,'0')};
+const passoFx=()=>fxGrade==='livre'||!comp()?0:comp()*vel()/(fxGrade==='tempo'?rasc.tempos:1);
+async function abreFaixas(){const chave=id+'|'+m.faixas.map(f=>f.arq).join();fxSel=null;if(ondasDe!==chave){$('#fxInfo').textContent='Desenhando as faixas...';const v=await tenta(()=>invoke('ondas',{id}));if(!v)return;ondas=v;ondasDe=chave;for(const k in fxTelas)delete fxTelas[k]}desenhaFx()}
+// a onda da faixa inteira é desenhada uma vez; cortar só esconde as pontas
+function telaFx(f,w,cor){w=Math.max(1,Math.round(w));const k=w+cor,t=fxTelas[f.arq];if(t?.k===k)return t.cv;const cv=novo('canvas',{width:w,height:44}),g=cv.getContext('2d'),o=ondas[f.arq]||[];g.fillStyle=cor;for(let x=0;x<w;x++){const a=Math.floor(x/w*o.length),z=Math.max(a+1,Math.floor((x+1)/w*o.length));let q=0;for(let j=a;j<z;j++)q=Math.max(q,o[j]||0);const h=Math.max(1,q/255*42);g.fillRect(x,22-h/2,1,h)}fxTelas[f.arq]={k,cv};return cv}
+function desenhaFx(){if(!rasc||modo!=='faixas'||document.querySelector('.clipe.indo'))return;const d=$('#fxDentro'),area=$('#fxArea'),nome=CEL?84:130,W=Math.min(12000,Math.max(200,area.clientWidth-nome-2)*fxZoom);
+  // sobra um pouco no fim, para dar para empurrar uma faixa para lá
+  fxT=dur()*vel()*1.04;const px=W/fxT;d.style.width=nome+W+'px';d.style.setProperty('--nome',nome+'px');
+  const regua=novo('div',{className:'fxRegua'}),grade=novo('div',{className:'fxGrade'}),C=comp()*vel();regua.append(novo('b'));
+  if(C){const cada=[1,2,4,8,16,32,64].find(k=>C*px*k>34)||128,b0=base()*vel();for(let n=1;barraQ(n)<dur();n+=cada){const s=novo('span',{textContent:n});s.style.left=nome+(b0+(n-1)*C)*px+'px';regua.append(s)}const p=C*px*(C*px>7?1:cada);grade.style.left=nome+b0*px+'px';grade.style.backgroundImage=`repeating-linear-gradient(90deg,var(--linha) 0 1px,transparent 1px ${p}px)`}
+  else for(let s=0;s*SR<dur();s+=30){const e=novo('span',{textContent:mmss(s*SR)});e.style.left=nome+s*SR*vel()*px+'px';regua.append(e)}
+  const vai=e=>{if(e.target.closest('.clipe,.fxNome'))return;const q=(e.clientX-d.getBoundingClientRect().left-nome)/px/vel();if(q>=0)faz('vai',Math.round(Math.min(q,dur()-SR/10)))};regua.onclick=vai;
+  const linhas=m.faixas.map(f=>{const c=corteDe(f),li=novo('div',{className:'fxLinha'+(f.fones?' fones':'')+(fxSel===f.arq?' sel':''),onclick:vai}),n=novo('button',{className:'fxNome',textContent:f.nome,title:f.nome,onclick:()=>escolheFx(f.arq)}),e=novo('div',{className:'clipe',title:'Arraste para mover. Puxe as pontas para cortar.'},telaFx(f,f.quadros*px,f.fones?'#f1295e':'#12bcd4'),novo('i',{className:'esq'}),novo('i',{className:'dir'}));li.dataset.arq=f.arq;poeClipe(e,c,px,nome);ligaClipe(e,f,px,nome);li.append(n,e);return li});
+  d.replaceChildren(grade,regua,...linhas,novo('div',{id:'fxAgulha'}));fxAg='';agulhaFx(est.pos);pintaFx()}
+const poeClipe=(e,c,px,nome)=>{e.style.left=nome+(c.desl+c.de)*px+'px';e.style.width=Math.max(3,(c.ate-c.de)*px)+'px';e.firstChild.style.left=-c.de*px+'px'};
+let fxAg='';function agulhaFx(pos){const a=$('#fxAgulha');if(!a)return;const area=$('#fxArea'),nome=CEL?84:130,x=Math.round(nome+pos*vel()/fxT*($('#fxDentro').clientWidth-nome));if(x===fxAg)return;fxAg=x;a.style.transform=`translateX(${x}px)`;if(est.tocando&&(x<area.scrollLeft+nome||x>area.scrollLeft+area.clientWidth-40))area.scrollLeft=x-nome-area.clientWidth/4}
+function escolheFx(arq){fxSel=arq;document.querySelectorAll('.fxLinha').forEach(l=>l.classList.toggle('sel',l.dataset.arq===arq));pintaFx()}
+// ponta que chega perto do lugar original, de outra faixa ou da grade encosta nela
+function encosta(q,f,perto,orig){const l=[0,orig];for(const x of m.faixas)if(x.arq!==f.arq){const c=corteDe(x);l.push(c.desl+c.de,c.desl+c.ate)}let r=null;for(const x of l)if(Math.abs(x-q)<=perto&&(r==null||Math.abs(x-q)<Math.abs(r-q)))r=x;if(r!=null)return r;const p=passoFx(),b=base()*vel();return p?b+Math.round((q-b)/p)*p:q}
+// `n` já acertado: nada começa antes do zero, e sobra pelo menos 0,1 s
+function acertaFx(f,n){const r=Math.round;n={arq:f.arq,desl:r(n.desl),de:r(n.de),ate:r(n.ate)};n.de=Math.max(0,Math.min(n.de,f.quadros-MINIMO));n.ate=Math.min(f.quadros,Math.max(n.ate,n.de+MINIMO));n.desl=Math.max(-n.de,n.desl);return n}
+function mudaCorte(f,n){n=acertaFx(f,n);const c=corteDe(f);if(['desl','de','ate'].every(k=>c[k]===n[k]))return desenhaFx();lembra();rasc.cortes=[...rasc.cortes.filter(x=>x.arq!==f.arq),n];previa()}
+function ligaClipe(e,f,px,nome){let x0=null,que='',c0,n;
+  e.onpointerdown=v=>{if(v.button)return;v.stopPropagation();e.setPointerCapture(v.pointerId);x0=v.clientX;c0=n=corteDe(f);que=v.target.className==='esq'||v.target.className==='dir'?v.target.className:'move';escolheFx(f.arq)};
+  e.onpointermove=v=>{if(x0==null||Math.abs(v.clientX-x0)<4&&n===c0)return;const d=(v.clientX-x0)/px,perto=8/px,ini=c0.desl+c0.de,fim=c0.desl+c0.ate;e.classList.add('indo');
+    if(que==='move')n={...c0,desl:Math.min(fxT-SR,Math.max(0,encosta(ini+d,f,perto,c0.de)))-c0.de};
+    else if(que==='esq')n={...c0,de:Math.min(c0.ate-MINIMO,Math.max(0,-c0.desl,encosta(ini+d,f,perto,c0.desl)-c0.desl))};
+    else n={...c0,ate:Math.min(f.quadros,Math.max(c0.de+MINIMO,encosta(fim+d,f,perto,c0.desl+f.quadros)-c0.desl))};
+    poeClipe(e,n,px,nome);pintaFx(n)};
+  e.onpointerup=()=>{if(x0==null)return;x0=null;e.classList.remove('indo');mudaCorte(f,n)};e.onpointercancel=()=>{x0=null;e.classList.remove('indo');desenhaFx()}}
+function pintaFx(vivo){const f=m.faixas.find(f=>f.arq===fxSel),c=f&&(vivo||corteDe(f)),i=$('#fxInfo');if(f)i.replaceChildren(novo('b',{textContent:f.nome}),` começa em ${hora(c.desl+c.de)} e termina em ${hora(c.desl+c.ate)}`);else i.textContent='Arraste uma faixa para mudar a hora em que ela entra. Puxe as pontas para cortar. O áudio não é apagado: dá para esticar de volta.';
+  document.querySelectorAll('[data-fx]').forEach(b=>b.disabled=!f||b.dataset.fx==='volta'&&!mexida(f,c));document.querySelectorAll('[data-grade]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.grade===(comp()?fxGrade:'livre'));b.disabled=!comp()&&b.dataset.grade!=='livre'});const t=passoFx()?fxGrade==='tempo'?'1 tempo':'1 compasso':'10 ms';$('[data-fx=antes]').textContent='← '+t;$('[data-fx=depois]').textContent=t+' →'}
+document.querySelectorAll('[data-fx]').forEach(b=>b.onclick=()=>{const f=m.faixas.find(f=>f.arq===fxSel);if(!f)return;const c=corteDe(f),q=Math.round(est.pos*vel()),a=b.dataset.fx,p=passoFx()||480,dentro=q>c.desl+c.de+MINIMO&&q<c.desl+c.ate-MINIMO;
+  if((a==='cortaIni'||a==='cortaFim')&&!dentro)return aviso('Ponha a linha vermelha em cima desta faixa, no ponto do corte',5000);
+  mudaCorte(f,a==='volta'?{desl:0,de:0,ate:f.quadros}:a==='cortaIni'?{...c,de:q-c.desl}:a==='cortaFim'?{...c,ate:q-c.desl}:{...c,desl:a==='linha'?q-c.de:c.desl+(a==='antes'?-p:p)})});
+document.querySelectorAll('[data-grade]').forEach(b=>b.onclick=()=>{fxGrade=b.dataset.grade;pintaFx()});
+const zoomFx=k=>{const a=$('#fxArea'),meio=est.pos/dur();fxZoom=Math.min(16,Math.max(1,fxZoom*k));desenhaFx();a.scrollLeft=meio*$('#fxDentro').clientWidth-a.clientWidth/2};$('#fxMenos').onclick=()=>zoomFx(.5);$('#fxMais').onclick=()=>zoomFx(2);
 
 // ---------- letra no Holyrics
 const slideAgora=()=>{let r=null;for(const x of rasc.letra.marcas)if(x.ini<=est.pos+2400&&(!r||x.ini>r.ini))r=x;return r};
@@ -261,7 +304,7 @@ listen('fechar',e=>{const i=e.payload==='importando';caixa(i?'Ainda estou abrind
 $('#play').onclick=()=>{desiste();return faz(est.tocando?'pausa':'toca')};$('#stop').onclick=()=>{desiste();faz('para')};
 const troca=async d=>{const cu=seguidas(),n=cu.indexOf(id)+d;if(cu[n]==null)return aviso(d>0?'Essa é a última música':'Essa é a primeira música');if(est.tocando){await faz('para');est.tocando=false}abre(cu[n])};$('#ant').onclick=()=>troca(-1);$('#prox').onclick=()=>troca(1);
 $('#rep').onclick=()=>faz('repetir',+!est.repetir);$('#fade').onclick=()=>{desiste();faz('fade')};
-$('#zoom').onclick=()=>{if(rasc)zoomEd=!zoomEd;else zoom=zoom===1?3:1;passoFoi='';desenha();segue()};
+$('#zoom').onclick=()=>{if(rasc&&modo==='faixas')return zoomFx(fxZoom>=8?1/fxZoom:2);if(rasc)zoomEd=!zoomEd;else zoom=zoom===1?3:1;passoFoi='';desenha();segue()};
 function segue(p=est.pos){const o=$('#onda');if(o.scrollWidth>o.clientWidth){const x=p/its0()*o.scrollWidth;if(est.tocando||x<o.scrollLeft+40||x>o.scrollLeft+o.clientWidth-80)o.scrollLeft=x-o.clientWidth/3}}
 // a linha vermelha se arrasta: solta e a música vai para lá
 let puxa=null;{const a=$('#agulha'),anda=e=>{const r=$('#dentro').getBoundingClientRect(),f=Math.min(.9999,Math.max(0,(e.clientX-r.left)/r.width));puxa=Math.round(f*its0());a.style.left=f*100+'%';$('#tempo').textContent=ult=textoTempo(puxa)};
@@ -274,7 +317,7 @@ const pintaPad=k=>{pad=k;[...$('#teclas').children].forEach((x,j)=>x.setAttribut
 $('#teclas').append(...TONS.map((t,i)=>{const b=novo('button',{textContent:t,onclick:()=>{pintaPad(pad===i?null:i);faz('pad',pad)}});b.setAttribute('aria-pressed',false);b.setAttribute('aria-label','Pad em '+t);return b}));
 function poePacotes(p){pacotes=p;const k='Do pacote';delete VOZES[k];if(p.extras.length)VOZES[k]=p.extras;nomeiaFalas();if(!VOZES[grupo])grupo=Object.keys(VOZES)[0];montaGrupos();botoesGuia();montaAvisos()}
 const montaAvisos=()=>$('#painelVoz').replaceChildren(...Object.values(VOZES).flat().map(([t,v])=>novo('button',{textContent:t,onclick:()=>tenta(()=>invoke('avisa',{voz:v}))})));montaAvisos();
-document.onkeydown=e=>{if(rasc&&!$('#dlg').open&&e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();return desfaz()}if($('#dlg').open||e.ctrlKey||e.altKey||e.repeat||!m)return;if(e.code==='Space'){e.preventDefault();$('#play').click()}else if(e.key==='c')$('#click').click();else if(rasc){if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();if(modo!=='ordem')apagaPego();else if(sel!=null)$('[data-ed=tira]').click()}else if(e.key==='Escape')solta();else if(comp()&&modo!=='ordem'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();vaiBarra(barraSel()+(e.key==='ArrowLeft'?-1:1))}}else if(/^[1-9]$/.test(e.key)&&ordem()[e.key-1]!=null)faz('pula',e.key-1);else if(e.key==='r')$('#rep').click();else if(e.key==='f')$('#fade').click()};
+document.onkeydown=e=>{if(rasc&&!$('#dlg').open&&e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();return desfaz()}if($('#dlg').open||e.ctrlKey||e.altKey||e.repeat||!m)return;if(e.code==='Space'){e.preventDefault();$('#play').click()}else if(e.key==='c')$('#click').click();else if(rasc){if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();if(modo==='faixas')return;if(modo!=='ordem')apagaPego();else if(sel!=null)$('[data-ed=tira]').click()}else if(e.key==='Escape')solta();else if(comp()&&modo!=='ordem'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();vaiBarra(barraSel()+(e.key==='ArrowLeft'?-1:1))}}else if(/^[1-9]$/.test(e.key)&&ordem()[e.key-1]!=null)faz('pula',e.key-1);else if(e.key==='r')$('#rep').click();else if(e.key==='f')$('#fade').click()};
 document.onkeyup=e=>{if(e.code==='Space'&&!$('#dlg').open)e.preventDefault()}; // espaço não aperta também o botão com foco
 document.oncontextmenu=e=>e.preventDefault();
 
@@ -299,7 +342,7 @@ function recebe(){const a=performance.now(),d=a-est.ms;if(relogio==null||Math.ab
 const junta=l=>l.length?l.reduce((s,q)=>s.map((v,i)=>Math.max(v,q[i]||0))):null,LUGAR={guia:2,pad:3,click:4};
 let vez=performance.now(),posFoi=-1,agFoi='',agLido='';
 function mostra(q,pos){const a=performance.now(),cai=Math.min(.3,(a-vez)*.0016);vez=a;const v=i=>q?db((q[i]||0)/1000):0;
-  if(m&&(zoom>1||rasc)&&puxa==null&&(est.tocando||posFoi!==pos))segue(pos);posFoi=pos;
+  if(m&&(zoom>1||rasc)&&puxa==null&&(est.tocando||posFoi!==pos))segue(pos);posFoi=pos;if(rasc&&modo==='faixas')agulhaFx(puxa??pos);
   for(const x of canais){const n=Math.max(x.guia?Math.max(v(5+x.i),v(2)):x.i!=null?v(5+x.i):v(LUGAR[x.chave]),x.n-cai,0);x.n=n;const r=Math.round(n*100)/100;if(x.nFoi!==r)x.vu.style.transform=`scaleY(${x.nFoi=r})`}
   const g=Math.max(v(1),vm-cai,0);if(g!==vm){vm=g;$('#vuGeral').style.transform=`scaleY(${vm})`}
   if(m&&puxa==null){const t=textoTempo(pos);if(t!==ult)$('#tempo').textContent=ult=t;// anda de ponto em ponto da tela: menos que isso ninguém vê, e pesa no celular

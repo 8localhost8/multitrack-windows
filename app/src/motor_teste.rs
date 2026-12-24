@@ -379,7 +379,7 @@ fn andamento_pela_bateria() {
 fn uma_hora_sem_falha() {
     let (f, _) = ficha();
     let raiz = std::env::temp_dir().join(format!("multitrack-teste-{}", std::process::id()));
-    let bib = Biblioteca { raiz };
+    let bib = Biblioteca::nova(raiz).unwrap();
     let mut dobro = f.clone();
     dobro.faixas.extend(f.faixas.clone());
     let a = bib.abre(&dobro).unwrap();
@@ -575,4 +575,54 @@ fn guia_antiga_deixa_de_vir_muda() {
     b.salva(&g).unwrap();
     assert!(b.ficha("Velha").unwrap().faixas[0].mudo);
     let _ = std::fs::remove_dir_all(raiz);
+}
+
+#[test]
+fn faixa_movida_e_cortada() {
+    use crate::biblioteca::Corte;
+    let (mut f, a) = ficha();
+    let (d0, s) = (f.duracao, 48000i64);
+    let (x, q) = (f.faixas[3].arq.clone(), f.faixas[3].quadros);
+    let inteira = f.monta(a.clone(), &[], Arc::new(vec![]));
+    // toca só do segundo 10 ao 20 do arquivo, começando no segundo 30 da música
+    f.corta(&[(x.clone(), Corte { desl: 20 * s, de: 10 * s, ate: 20 * s })]);
+    assert_eq!(f.duracao, d0);
+    let m = f.monta(a.clone(), &[], Arc::new(vec![]));
+    let (n, o) = (&m.faixas[3], &inteira.faixas[3]);
+    for p in [0, 10 * s, 30 * s - 1, 40 * s, 50 * s] {
+        assert_eq!(n.ler(p), (0.0, 0.0), "devia estar quieta em {p}");
+    }
+    assert!((30 * s + 240..40 * s - 240).step_by(7).all(|p| n.ler(p) == o.ler(p - 20 * s)));
+    assert!((30 * s..40 * s).any(|p| n.ler(p).0.abs() > 0.01));
+    // o corte entra e sai sem estalo
+    assert!(n.ler(30 * s).0 == 0.0 && n.ler(40 * s - 1).0.abs() < 0.01);
+    // as outras não mudam
+    assert!((0..60 * s).step_by(997).all(|p| m.faixas[4].ler(p) == inteira.faixas[4].ler(p)));
+    // mais lenta: o corte acompanha a música
+    let mut g = f.clone();
+    g.acelera(100.0).unwrap();
+    let t = g.faixas[3].trecho(g.veloc, (q as f64 / g.veloc) as i64);
+    assert!((t.0 - 24 * s).abs() < 50 && (t.1 - 12 * s).abs() < 50 && (t.2 - 24 * s).abs() < 50, "{t:?}");
+    // valor absurdo é acertado, e voltar ao original não deixa rastro
+    f.corta(&[(x.clone(), Corte { desl: -99 * s, de: -5, ate: 0 })]);
+    assert_eq!(f.faixas[3].corte, Some(Corte { desl: 0, de: 0, ate: 4800 }));
+    f.corta(&[(x, Corte { desl: 0, de: 0, ate: q })]);
+    assert!(f.faixas[3].corte.is_none() && f.duracao == d0);
+    // empurrar para depois do fim aumenta a música; trazer de volta devolve o tamanho
+    let x = f.faixas.iter().max_by_key(|x| x.quadros).unwrap().clone();
+    f.corta(&[(x.arq.clone(), Corte { desl: 5 * s, de: 0, ate: x.quadros })]);
+    assert_eq!(f.duracao, x.quadros + 5 * s);
+    f.corta(&[(x.arq.clone(), Corte { desl: 0, de: 0, ate: x.quadros })]);
+    assert_eq!(f.duracao, d0);
+}
+
+#[test]
+fn andamento_segue_a_bateria_movida() {
+    use crate::biblioteca::Corte;
+    let (mut f, a) = ficha();
+    let v: Vec<_> = f.faixas.iter().map(|x| (x.arq.clone(), Corte { desl: 6000, de: 0, ate: x.quadros })).collect();
+    f.corta(&v);
+    let c = acha_tempo(&a, &f, Some(120.0)).unwrap();
+    // com BPM fixo, os tempos caem um quarto de batida depois
+    assert!(((c.inicio - 6000.0).rem_euclid(12000.0) + 600.0) % 12000.0 < 1200.0, "{c:?}");
 }

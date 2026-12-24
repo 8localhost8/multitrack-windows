@@ -15,27 +15,42 @@ const EMENDA: i64 = 288; // 6 ms
 const BLOCO: usize = 128;
 
 pub struct Faixa {
-    pub mapa: Mmap,
+    pub mapa: Arc<Mmap>,
     pub canais: usize,
     pub quadros: i64,
     pub fones: bool,
     /// voz guia que já veio gravada na multitrack
     pub guia: bool,
+    /// onde o começo do arquivo cai na música, e o trecho dele que toca
+    pub desl: i64,
+    pub de: i64,
+    pub ate: i64,
 }
+
+/// 5 ms de subida e descida nos cortes, para não estalar
+const BORDA: i64 = 240;
 
 impl Faixa {
     #[inline]
     fn ler(&self, q: i64) -> (f32, f32) {
-        if q < 0 || q >= self.quadros {
+        let q = q - self.desl;
+        if q < self.de || q >= self.ate {
             return (0.0, 0.0);
+        }
+        let mut g = 1.0 / 32768.0;
+        if self.de > 0 && q - self.de < BORDA {
+            g *= (q - self.de) as f32 / BORDA as f32;
+        }
+        if self.ate < self.quadros && self.ate - q < BORDA {
+            g *= (self.ate - q) as f32 / BORDA as f32;
         }
         let i = q as usize * self.canais * 2;
         let d = &self.mapa;
-        let a = i16::from_le_bytes([d[i], d[i + 1]]) as f32 / 32768.0;
+        let a = i16::from_le_bytes([d[i], d[i + 1]]) as f32 * g;
         if self.canais == 1 {
             return (a, a);
         }
-        (a, i16::from_le_bytes([d[i + 2], d[i + 3]]) as f32 / 32768.0)
+        (a, i16::from_le_bytes([d[i + 2], d[i + 3]]) as f32 * g)
     }
 }
 

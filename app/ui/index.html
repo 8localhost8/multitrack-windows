@@ -32,17 +32,18 @@
 <section class="onda-linha">
   <div class="onda" id="onda"><div class="dentro" id="dentro"><canvas id="cv"></canvas><div id="barsel" hidden></div><div id="partes"></div><div id="chips"></div><div id="agulha" title="Arraste para ir a outro ponto da música"></div></div><div id="semMusica" hidden><b>Arraste a pasta da música para cá</b><button class="ciano" id="abrirPasta">Escolher pasta</button></div></div>
   <div class="onda-lado">
-    <button id="editar" aria-label="Editar partes, guias e ordem"><svg viewBox="0 0 24 24" class="traco"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg></button>
+    <button id="editar" aria-label="Editar partes, guias, ordem, letra e faixas"><svg viewBox="0 0 24 24" class="traco"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg></button>
     <button id="zoom" aria-pressed="false" aria-label="Aproximar"><svg viewBox="0 0 24 24" class="traco"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.5h5M10.5 8v5"/></svg></button>
   </div>
 </section>
 <div class="editor" id="editor">
-  <div class="linha"><div class="abas"><button id="abaMarca">1. Partes</button><button id="abaGuia">2. Guias</button><button id="abaOrdem">3. Ordem</button><button id="abaLetra">4. Letra</button></div>
+  <div class="linha"><div class="abas"><button id="abaMarca">1. Partes</button><button id="abaGuia">2. Guias</button><button id="abaOrdem">3. Ordem</button><button id="abaLetra">4. Letra</button><button id="abaFaixas">5. Faixas</button></div>
     <button id="desfaz" disabled>Desfazer</button><div id="passo" class="passo"><button id="compAnt" aria-label="Compasso anterior">◀</button><b id="compN">Compasso 1</b><button id="compProx" aria-label="Próximo compasso">▶</button></div></div>
   <div id="edMarca" class="linha"><p>Escolha o compasso e aperte o nome da parte. Para mudar uma que já existe, clique no nome dela na onda: Delete apaga, arrastar move.</p><div id="nomes"></div><button id="ouve">Achar pela guia</button><button id="apaga">Apagar parte</button></div>
   <div id="edGuia" class="linha" hidden><p id="guiaDica"></p><div class="abas" id="gruposGuia"></div><button id="ouvir" class="ciano">Ouvir</button><button id="tiraGuia">Apagar guia</button><div id="botoesGuia" class="linha"></div></div>
   <div id="edOrdem" class="linha" hidden><b id="edsel">Toque em uma parte</b><button data-ed="esq">← Mover</button><button data-ed="dir">Mover →</button><button data-ed="dup">Duplicar</button><button data-ed="tira">Tirar</button></div>
   <div id="edLetra" class="linha" hidden><div id="letraTopo" class="linha"></div><div id="slides"></div></div>
+  <div id="edFaixas" hidden><p id="fxInfo"></p><div class="linha"><button data-fx="antes">←</button><button data-fx="depois">→</button><button data-fx="linha">Começar na linha</button><button data-fx="cortaIni">Cortar antes da linha</button><button data-fx="cortaFim">Cortar depois da linha</button><button data-fx="volta">Voltar ao original</button><span class="fxFim"><small>Encaixar em</small><button data-grade="compasso">Compasso</button><button data-grade="tempo">Tempo</button><button data-grade="livre">Livre</button><button id="fxMenos" aria-label="Afastar">−</button><button id="fxMais" aria-label="Aproximar as faixas">+</button></span></div><div id="fxArea"><div id="fxDentro"></div></div></div>
 </div>
 
 <main>

@@ -10,7 +10,7 @@ mod som;
 mod tom;
 mod vozes;
 
-use biblioteca::{acha_tempo, grava, Biblioteca, Ficha, Guia, Letra, Parte, R};
+use biblioteca::{acha_tempo, grava, Biblioteca, Corte, Ficha, Guia, Letra, Parte, R};
 use motor::{gera_pad, Cmd, Faixa, Motor, Painel, CLICK, GUIA, PAD};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -221,6 +221,15 @@ struct Mudanca {
     #[serde(default)]
     letra: Letra,
     ordem: Vec<usize>,
+    /// faixas movidas ou cortadas; sem valor = ficam como estão
+    #[serde(default)]
+    cortes: Vec<CorteDe>,
+}
+#[derive(serde::Deserialize)]
+struct CorteDe {
+    arq: String,
+    #[serde(flatten)]
+    corte: Corte,
 }
 
 /// Aplica no som a edição da música aberta; só vai para o disco com `salvar`.
@@ -236,6 +245,10 @@ fn muda(a: &App, m: Mudanca, salvar: bool) -> R<Value> {
     n.guias.sort_by_key(|g| g.ini);
     n.letra.marcas.sort_by_key(|g| g.ini);
     n.partes.sort_by_key(|p| p.ini);
+    n.corta(&m.cortes.into_iter().map(|c| (c.arq, c.corte)).collect::<Vec<_>>());
+    if n.faixas.iter().zip(&f.faixas).any(|(x, y)| x.corte != y.corte) {
+        a.bib.desenha(&mut n)?;
+    }
     a.carrega(&n, faixas.clone(), true)?;
     if salvar {
         a.bib.salva(&n)?;
@@ -447,7 +460,11 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             let todas = a.bib.todas();
             let musica = a.aberta.lock().unwrap().as_ref().map(|(f, _)| {
                 let mut n = a.previa.lock().unwrap().clone().filter(|p| p.id == f.id).unwrap_or_else(|| f.clone());
-                n.faixas = f.faixas.clone();
+                for x in n.faixas.iter_mut() {
+                    if let Some(y) = f.faixas.iter().find(|y| y.arq == x.arq) {
+                        *x = biblioteca::FaixaInfo { corte: x.corte, ..y.clone() };
+                    }
+                }
                 a.vista(&n)
             });
             let mut rep = a.le("repertorios.json");
@@ -607,6 +624,15 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             a.painel.click.store(le(&v, "junto")?, Relaxed);
             a.painel.click_conta.store(le(&v, "conta")?, Relaxed);
             Ok(Value::Null)
+        }
+        // desenho de cada faixa, para a tela de mover e cortar
+        "ondas" => {
+            let f = a.aberta.lock().unwrap().as_ref().filter(|x| v["id"] == x.0.id.as_str()).ok_or(TROCOU)?.0.clone();
+            let um = |o: &Vec<f32>| {
+                let mx = o.iter().cloned().fold(1e-4f32, f32::max);
+                o.iter().map(|v| (v / mx * 255.0) as u8).collect::<Vec<_>>()
+            };
+            Ok(json!(f.faixas.iter().zip(a.bib.ondas(&f)?.iter()).map(|(x, o)| (x.arq.clone(), um(o))).collect::<std::collections::HashMap<_, _>>()))
         }
         // descobre o andamento da música aberta; com `bpm`, só encaixa os tempos nele
         "acha_andamento" => {

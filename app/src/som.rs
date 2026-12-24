@@ -105,6 +105,7 @@ pub fn vigia(motor: Motor, painel: Arc<Painel>, ctl: Arc<Controle>, mut lixo: rt
             for f in m.faixas.iter() {
                 let b = f.canais as i64 * 2;
                 let mut aquece = |de: i64, seg: i64| {
+                    let de = de - f.desl;
                     let fim = ((de + seg * 48000) * b).clamp(0, f.mapa.len() as i64) as usize;
                     let mut i = (de * b).clamp(0, f.mapa.len() as i64) as usize;
                     while i < fim {

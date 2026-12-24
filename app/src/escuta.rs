@@ -193,7 +193,19 @@ pub fn partes(f: &Ficha, d: &[f32], ch: usize) -> (Vec<Parte>, usize) {
 pub fn da_faixa(p: &Path, f: &Ficha, canais: usize) -> Option<(Vec<Parte>, usize)> {
     let b = std::fs::read(p).ok()?;
     let d: Vec<f32> = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect();
-    Some(partes(f, &d, canais.max(1)))
+    let ch = canais.max(1);
+    // a guia pode ter sido movida ou cortada: ouve como ela toca na música
+    let quadros = (d.len() / ch) as i64;
+    let (desl, de, ate) = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| crate::biblioteca::e_guia(&x.nome))).map_or((0, 0, quadros), |x| x.trecho(f.veloc, quadros));
+    if (desl, de, ate) == (0, 0, quadros) {
+        return Some(partes(f, &d, ch));
+    }
+    let mut n = vec![0f32; (desl + ate).max(0) as usize * ch];
+    for q in de.max(-desl)..ate {
+        let (a, b) = (q as usize * ch, (q + desl) as usize * ch);
+        n[b..b + ch].copy_from_slice(&d[a..a + ch]);
+    }
+    Some(partes(f, &n, ch))
 }
 
 #[cfg(test)]

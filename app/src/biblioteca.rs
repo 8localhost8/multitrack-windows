@@ -15,6 +15,18 @@ fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
+/// Faixa movida ou cortada, em amostras da gravação original. O áudio nunca é alterado.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Corte {
+    /// onde o começo do arquivo cai na música
+    pub desl: i64,
+    /// trecho do arquivo que toca
+    pub de: i64,
+    pub ate: i64,
+}
+/// menor pedaço de faixa que pode sobrar: 0,1 s
+const MINIMO: i64 = 4800;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FaixaInfo {
     pub nome: String,
@@ -33,9 +45,35 @@ pub struct FaixaInfo {
     /// voz guia que veio na multitrack; sem valor = ficha de antes da 0.6
     #[serde(default)]
     pub guia: Option<bool>,
+    /// sem valor = inteira, no lugar em que veio
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corte: Option<Corte>,
 }
 
 impl FaixaInfo {
+    /// Onde a faixa acaba na música, na velocidade original.
+    fn fim(&self) -> i64 {
+        self.corte.map_or(self.quadros, |c| c.desl + c.ate)
+    }
+    /// (deslocamento, começo, fim) na velocidade pedida, para um arquivo de `quadros`.
+    pub fn trecho(&self, veloc: f64, quadros: i64) -> (i64, i64, i64) {
+        let g = |q: i64| (q as f64 / veloc).round() as i64;
+        self.corte.map_or((0, 0, quadros), |c| {
+            let ate = if c.ate >= self.quadros { quadros } else { g(c.ate).clamp(0, quadros) };
+            (g(c.desl), g(c.de).clamp(0, ate), ate)
+        })
+    }
+    fn corta(&mut self, c: Corte) {
+        let q = self.quadros;
+        if q <= MINIMO {
+            return;
+        }
+        let de = c.de.clamp(0, q - MINIMO);
+        let ate = c.ate.clamp(de + MINIMO, q);
+        // o que toca nunca começa antes do zero nem depois de duas horas
+        let desl = c.desl.clamp(-de, 7200 * SR as i64);
+        self.corte = ((desl, de, ate) != (0, 0, q)).then_some(Corte { desl, de, ate });
+    }
     pub fn fica(&self) -> bool {
         self.fixa.unwrap_or_else(|| self.fones || sem_nota(&self.nome))
     }
@@ -194,10 +232,27 @@ impl Ficha {
         self.letra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
         (self.inicio, self.bpm, self.veloc) = (self.inicio * r, bpm, v);
         // música feita do zero pode ser mais comprida que as faixas
-        let q = self.faixas.iter().map(|f| f.quadros).max().unwrap_or(0);
+        let q = self.faixas.iter().map(|f| f.fim()).max().unwrap_or(0);
         let d = (self.duracao as f64 * antes).round() as i64;
         self.duracao = crate::tom::tamanho(if d > q + 4800 { d } else { q }, v);
         Ok(())
+    }
+    /// Move e corta faixas. Se era a faixa mais comprida que dava o tamanho da música, ele acompanha.
+    pub fn corta(&mut self, v: &[(String, Corte)]) {
+        let fim = |f: &Self| f.faixas.iter().map(|x| x.fim()).max().unwrap_or(0);
+        let antes = fim(self);
+        for (arq, c) in v {
+            if let Some(x) = self.faixas.iter_mut().find(|x| x.arq == *arq) {
+                x.corta(*c);
+            }
+        }
+        let depois = fim(self);
+        let d = (self.duracao as f64 * self.veloc).round() as i64;
+        let novo = if (d - antes).abs() <= 4800 { depois } else { d.max(depois) };
+        // nada do que já está marcado fica para fora
+        let marcas = self.partes.iter().map(|x| x.ini).chain(self.guias.iter().map(|x| x.ini)).chain(self.letra.marcas.iter().map(|x| x.ini));
+        let ultima = marcas.max().map_or(0, |q| (q as f64 * self.veloc) as i64 + SR as i64);
+        self.duracao = crate::tom::tamanho(novo.max(ultima.min(d)), self.veloc);
     }
     /// Desenho da onda na velocidade atual.
     pub fn onda(&self) -> Vec<u8> {
@@ -229,8 +284,12 @@ impl Ficha {
         let b = self.blocos();
         let mut guias: Vec<(i64, usize)> = self.guias.iter().filter_map(|g| Some((g.ini, crate::vozes::acha(nomes, &g.voz)?))).collect();
         guias.sort();
+        let posta = |(i, x): (usize, &Faixa)| {
+            let (desl, de, ate) = self.faixas.get(i).map_or((0, 0, x.quadros), |f| f.trecho(self.veloc, x.quadros));
+            Faixa { mapa: x.mapa.clone(), desl, de, ate, ..*x }
+        };
         Musica {
-            faixas,
+            faixas: Arc::new(faixas.iter().enumerate().map(posta).collect()),
             itens: self.ordem_certa().iter().map(|&i| Item { ini: b[i].1, fim: b[i].2, voz: crate::vozes::da_parte(nomes, &b[i].0) }).collect(),
             batida: self.batida(),
             tempos: self.tempos.clamp(1, 12),
@@ -244,8 +303,13 @@ impl Ficha {
 
 const PROVISORIA: &str = ".importando-";
 
+/// música, faixas (arquivo e tamanho) e o volume de cada uma, 20 pontos por segundo
+type Ondas = (String, Vec<(String, i64)>, Arc<Vec<Vec<f32>>>);
+
 pub struct Biblioteca {
     pub raiz: PathBuf,
+    /// ondas da última música pedida
+    ondas: Mutex<Option<Ondas>>,
 }
 
 impl Biblioteca {
@@ -257,7 +321,7 @@ impl Biblioteca {
                 let _ = std::fs::remove_dir_all(x.path());
             }
         }
-        Ok(Self { raiz })
+        Ok(Self { raiz, ondas: Mutex::new(None) })
     }
     fn pasta(&self, id: &str) -> R<PathBuf> {
         if id.is_empty() || id.contains(['/', '\\', ':']) || id.starts_with('.') {
@@ -488,7 +552,8 @@ impl Biblioteca {
                 f.duracao = f.duracao.max(crate::tom::tamanho(x.quadros, f.veloc));
                 f.faixas.push(x);
             }
-            desenha(&p, f)
+            *self.ondas.lock().unwrap() = None;
+            self.desenha(f)
         });
         let _ = std::fs::remove_dir_all(&destino);
         r
@@ -498,7 +563,37 @@ impl Biblioteca {
     pub fn tira(&self, f: &mut Ficha, arq: &str) -> R<()> {
         let i = f.faixas.iter().position(|x| x.arq == arq).ok_or("Essa faixa não está mais na música")?;
         f.faixas.remove(i);
-        desenha(&self.pasta(&f.id)?, f)
+        self.desenha(f)
+    }
+
+    /// Desenho de cada faixa, inteira e na velocidade original.
+    pub fn ondas(&self, f: &Ficha) -> R<Arc<Vec<Vec<f32>>>> {
+        let chave: Vec<_> = f.faixas.iter().map(|x| (x.arq.clone(), x.quadros)).collect();
+        let mut g = self.ondas.lock().unwrap();
+        if let Some((_, _, v)) = g.as_ref().filter(|o| o.0 == f.id && o.1 == chave) {
+            return Ok(v.clone());
+        }
+        let p = self.pasta(&f.id)?;
+        let v = Arc::new(f.faixas.iter().map(|x| onda_de(&p, x)).collect::<R<Vec<_>>>()?);
+        *g = Some((f.id.clone(), chave, v.clone()));
+        Ok(v)
+    }
+
+    /// Refaz o desenho da onda a partir das faixas da banda, na velocidade original.
+    pub fn desenha(&self, f: &mut Ficha) -> R<()> {
+        let ondas = self.ondas(f)?;
+        let mut soma = vec![0f32; (f.duracao as f64 * f.veloc) as usize / 2400 + 1];
+        for (x, o) in f.faixas.iter().zip(ondas.iter()).filter(|(x, _)| !x.fones) {
+            let (desl, de, ate) = x.trecho(1.0, x.quadros);
+            for (k, v) in o.iter().enumerate().take(ate as usize / 2400 + 1).skip(de as usize / 2400) {
+                if let Some(s) = usize::try_from(k as i64 + (desl as f64 / 2400.0).round() as i64).ok().and_then(|i| soma.get_mut(i)) {
+                    *s += v * v;
+                }
+            }
+        }
+        let mx = soma.iter().cloned().fold(1e-9f32, f32::max).sqrt();
+        f.picos = soma.iter().map(|v| (v.sqrt() / mx * 255.0) as u8).collect();
+        Ok(())
     }
 
     fn converte(&self, destino: &Path, id: &str, pistas: &crate::projeto::DoNome, projeto: Option<crate::projeto::Projeto>, capa: Option<PathBuf>, arqs: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
@@ -597,20 +692,15 @@ fn converte_faixas(destino: &Path, ja: usize, nome: &str, arqs: &[PathBuf], avis
     v.into_iter().map(|(i, r)| r.map_err(|m: String| format!("{}: {m}", arqs[i].file_name().unwrap_or_default().to_string_lossy()))).collect()
 }
 
-/// Refaz o desenho da onda a partir das faixas da banda, na velocidade original.
-fn desenha(p: &Path, f: &mut Ficha) -> R<()> {
-    let mut soma = vec![0f32; (f.duracao as f64 * f.veloc) as usize / 2400 + 1];
-    for x in f.faixas.iter().filter(|x| !x.fones && x.quadros > 0) {
-        let a = File::open(p.join(&x.arq)).map_err(|er| format!("{}: {er}", x.nome))?;
-        let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
-        for (s, c) in soma.iter_mut().zip(mapa.chunks(4800 * x.canais.max(1))) {
-            let v = c.chunks_exact(2).fold(0f32, |m, b| m.max((i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).abs()));
-            *s += v * v;
-        }
+/// Volume de uma faixa inteira, 20 pontos por segundo.
+fn onda_de(p: &Path, x: &FaixaInfo) -> R<Vec<f32>> {
+    if x.quadros == 0 {
+        return Ok(vec![]);
     }
-    let mx = soma.iter().cloned().fold(1e-9f32, f32::max).sqrt();
-    f.picos = soma.iter().map(|v| (v.sqrt() / mx * 255.0) as u8).collect();
-    Ok(())
+    let a = File::open(p.join(&x.arq)).map_err(|er| format!("{}: {er}", x.nome))?;
+    let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
+    let pico = |c: &[u8]| c.chunks_exact(2).fold(0f32, |m, b| m.max((i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).abs()));
+    Ok(mapa.chunks(4800 * x.canais.max(1)).map(pico).collect())
 }
 
 fn abre_em(p: &Path, f: &Ficha) -> R<Vec<Faixa>> {
@@ -619,9 +709,9 @@ fn abre_em(p: &Path, f: &Ficha) -> R<Vec<Faixa>> {
         .map(|x| {
             let a = File::open(p.join(x.arq_em(f.semis, f.veloc))).map_err(|er| format!("{}: {er}", x.nome))?;
             // o arquivo é nosso e ninguém escreve nele depois de importado
-            let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
+            let mapa = Arc::new(unsafe { memmap2::Mmap::map(&a) }.map_err(e)?);
             let quadros = (mapa.len() / 2 / x.canais.max(1)) as i64;
-            Ok(Faixa { mapa, canais: x.canais, quadros, fones: x.fones, guia: x.guia == Some(true) })
+            Ok(Faixa { mapa, canais: x.canais, quadros, fones: x.fones, guia: x.guia == Some(true), desl: 0, de: 0, ate: quadros })
         })
         .collect()
 }
@@ -710,9 +800,15 @@ pub fn acha_tempo(faixas: &[Faixa], f: &Ficha, fixo: Option<f64>) -> Option<Clic
             en.push((s / H as f32 + 1e-9).log10());
         }
         let mx = en.iter().cloned().fold(-9f32, f32::max);
+        let (desl, de, ate) = f.faixas[i].trecho(f.veloc, fx.quadros);
         for (k, v) in en.iter().enumerate() {
             let sobe = v - e0.replace(*v).unwrap_or(*v);
-            if sobe > 0.15 && *v > mx - 3.0 {
+            let q = (k * H) as i64;
+            if sobe > 0.15 && *v > mx - 3.0 && (de..ate).contains(&q) && q + desl >= 0 {
+                let k = ((q + desl) as f64 / H as f64).round() as usize;
+                if k >= o.len() {
+                    o.resize(k + 1, 0.0);
+                }
                 o[k] += sobe;
             }
         }
@@ -817,7 +913,7 @@ fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Opti
     }
     w.flush().map_err(e)?;
     let nome = if guia { "Guia".into() } else { nome };
-    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, mudo: false, fixa: None, lado: 0.0, guia: Some(guia) };
+    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
     Ok((info, picos, achado))
 }
 

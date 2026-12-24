@@ -19,6 +19,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🗣️ **Voz guia em português** | Fala a parte um compasso antes e conta a entrada |
 | ⏭️ **Salto no tempo certo** | Toque em uma parte e a música vai para ela na virada do compasso |
 | 🪄 **Partes automáticas** | Lê o projeto do Ableton que vem na multitrack ou ouve a faixa guia |
+| ✂️ **Mover e cortar faixas** | Escolhe quando cada faixa entra e termina, sem apagar o áudio |
 | 🎼 **Tom e velocidade** | Muda um sem mexer no outro |
 | 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones |
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
