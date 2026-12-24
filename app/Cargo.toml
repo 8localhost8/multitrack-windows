@@ -1,6 +1,6 @@
 [package]
 name = "multitrack"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2021"
 default-run = "multitrack"
 
@@ -27,7 +27,7 @@ if-addrs = "0.13"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_Shell"] }
 
 [features]
 default = ["custom-protocol"]

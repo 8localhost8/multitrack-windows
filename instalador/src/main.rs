@@ -173,7 +173,7 @@ fn baixa_e_soma(url: &str, para: &Path, max_bytes: u64, progresso: &dyn Fn(u64, 
         return Err("Endereço de download inseguro recusado.".into());
     }
 
-    let agente = w("Multitrack-Instalador/0.6.2");
+    let agente = w(concat!("Multitrack-Instalador/", env!("CARGO_PKG_VERSION")));
     // SAFETY: ponteiro UTF-16 terminado em zero
     let sessao = FechaInternet(unsafe { InternetOpenW(agente.as_ptr(), INTERNET_OPEN_TYPE_PRECONFIG, std::ptr::null(), std::ptr::null(), 0) });
     if sessao.0.is_null() {

@@ -407,7 +407,7 @@ fn uma_hora_sem_falha() {
 #[test]
 #[ignore]
 fn multitrack_de_verdade() {
-    let p = dir("../Melhor Lugar-Melhor Lugar-Eb-74.00bpm");
+    let p = dir("../../Multitracks e guias/Multitracks/Melhor Lugar - Eb - 74 BPM");
     if !p.exists() {
         return;
     }

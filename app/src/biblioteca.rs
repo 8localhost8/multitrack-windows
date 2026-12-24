@@ -398,6 +398,33 @@ impl Biblioteca {
         Ok(id)
     }
 
+    /// Manda a música para a Lixeira do Windows. Os áudios de onde ela veio não são mexidos.
+    pub fn apaga(&self, id: &str) -> R<()> {
+        let p = self.pasta(id)?;
+        if !p.join("musica.json").is_file() {
+            return Err("Essa música não está mais no programa".into());
+        }
+        // com um arquivo ainda em uso a pasta não troca de nome: espera soltar, para não apagar pela metade
+        let teste = self.raiz.join("musicas").join(format!(".apagando {id}"));
+        let mut vezes = 0;
+        while std::fs::rename(&p, &teste).is_err() {
+            vezes += 1;
+            if vezes > 50 {
+                return Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        // volta ao nome certo, que é o que aparece na Lixeira
+        while let Err(x) = std::fs::rename(&teste, &p) {
+            vezes += 1;
+            if vezes > 100 {
+                return Err(e(x));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        lixeira(&p)
+    }
+
     /// Música do zero: sem faixa nenhuma, com `compassos` de tamanho.
     pub fn cria(&self, nome: &str, tom: &str, bpm: f64, tempos: i64, den: i64, compassos: i64) -> R<Ficha> {
         let nome: String = nome.trim().chars().take(80).collect();
@@ -635,6 +662,21 @@ fn acha_capa(pasta: &Path) -> Option<PathBuf> {
 }
 
 /// Pasta deixada por uma importação interrompida: só áudio convertido, sem a ficha.
+#[cfg(windows)]
+fn lixeira(p: &Path) -> R<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::*;
+    let de: Vec<u16> = p.as_os_str().encode_wide().map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c }).chain([0, 0]).collect();
+    // o Windows só pergunta se a música não couber na Lixeira e for sumir de vez
+    let mut o = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: de.as_ptr(), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as u16, ..Default::default() };
+    let r = unsafe { SHFileOperationW(&mut o) };
+    if r != 0 || o.fAnyOperationsAborted != 0 || p.exists() { Err(format!("O Windows não deixou apagar a música ({r})")) } else { Ok(()) }
+}
+#[cfg(not(windows))]
+fn lixeira(p: &Path) -> R<()> {
+    std::fs::remove_dir_all(p).map_err(e)
+}
+
 fn so_resto(p: &Path) -> bool {
     std::fs::read_dir(p).is_ok_and(|d| d.flatten().all(|x| x.path().extension().is_some_and(|e| e == "pcm")))
 }

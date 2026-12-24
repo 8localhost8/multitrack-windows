@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/imagens/capa.svg" alt="Multitrack: suas faixas, click e voz guia em português, no Windows" width="100%"></p>
+# Multitrack
 
 <p align="center">
   <a href="https://github.com/8localhost8/multitrack-windows/releases/latest"><img src="https://img.shields.io/github/v/release/8localhost8/multitrack-windows?label=vers%C3%A3o&color=1fe5a6&style=flat-square&cacheSeconds=3600" alt="Versão"></a>
@@ -10,8 +10,6 @@
 <p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe">⬇️ Baixar o instalador</a></b></p>
 
 Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confira as partes e toque. Uma voz em português avisa o que vem: *"Refrão... três, quatro"*.
-
-![Tela principal tocando uma música](docs/imagens/tela.png)
 
 ## O que ele faz
 
@@ -27,11 +25,6 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
 | 📺 **Holyrics** | A letra acompanha a música (testado só com um servidor simulado) |
-
-<table>
-<tr><td width="70%"><img src="docs/imagens/edicao.png" alt="Edição de guias por compasso"></td><td rowspan="2"><img src="docs/imagens/celular.png" alt="Controle pelo celular"></td></tr>
-<tr><td><img src="docs/imagens/escuro.png" alt="Tela escura"></td></tr>
-</table>
 
 ## Instalar
 

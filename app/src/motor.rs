@@ -111,6 +111,8 @@ impl Musica {
 pub enum Cmd {
     /// música nova; `manter` preserva a posição (mudou só volume, partes ou andamento)
     Carrega(Arc<Musica>, bool),
+    /// solta a música aberta: nada fica carregado
+    Solta,
     Toca,
     Pausa,
     Para,
@@ -720,6 +722,15 @@ impl Motor {
                         self.fila = None;
                     }
                     if let Some(v) = self.m.replace(m) {
+                        let _ = self.lixo.push(Lixo::Musica(v));
+                    }
+                }
+                Cmd::Solta => {
+                    self.para();
+                    self.pos0 = 0;
+                    self.cabecas = [None; 4];
+                    self.fila = None;
+                    if let Some(v) = self.m.take() {
                         let _ = self.lixo.push(Lixo::Musica(v));
                     }
                 }

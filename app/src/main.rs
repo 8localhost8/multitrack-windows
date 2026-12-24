@@ -292,6 +292,36 @@ fn abre(app: &AppHandle, id: &str) -> R<Value> {
     Ok(v)
 }
 
+/// Tira a música do programa e de todos os repertórios.
+fn apaga(a: &App, id: &str) -> R<()> {
+    let _um = a.importando.try_lock().map_err(|_| "Espere terminar o que já está em andamento")?;
+    {
+        let mut g = a.aberta.lock().unwrap();
+        if g.as_ref().is_some_and(|x| x.0.id == id) {
+            if a.painel.tocando.load(Relaxed) {
+                return Err("Pare a música antes de apagar".into());
+            }
+            a.manda(Cmd::Solta)?;
+            *g = None;
+            *a.ctl.musica.lock().unwrap() = None;
+            *a.previa.lock().unwrap() = None;
+            *a.holy.letra.lock().unwrap() = Default::default();
+            a.solos.lock().unwrap().clear();
+        }
+    }
+    a.bib.apaga(id)?;
+    let mut rep = a.le("repertorios.json");
+    let mut mudou = false;
+    for l in rep["listas"].as_array_mut().into_iter().flatten() {
+        if let Some(ids) = l["ids"].as_array_mut() {
+            let n = ids.len();
+            ids.retain(|x| x != id);
+            mudou |= ids.len() != n;
+        }
+    }
+    if mudou { grava(&a.arq("repertorios.json"), &serde_json::to_vec(&rep).unwrap()) } else { Ok(()) }
+}
+
 fn importa(a: &App, caminhos: Vec<String>) -> R<Value> {
     if let Some(z) = caminhos.iter().find(|c| ["zip", "rar", "7z"].iter().any(|x| c.to_lowercase().ends_with(&format!(".{x}")))) {
         let n = PathBuf::from(z).file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -405,11 +435,11 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let a = &*app.state::<App>();
     let local = eu == LOCAL;
-    if !local && matches!(cmd, "importa" | "soma" | "fecha" | "rede" | "holy" | "pacote") {
+    if !local && matches!(cmd, "importa" | "soma" | "apaga" | "fecha" | "rede" | "holy" | "pacote") {
         return Err("Isso só dá para fazer no computador".into());
     }
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "cria" | "soma" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
     let r = match cmd {
         "estado" => Ok(estado(a, v["desde"].as_u64().unwrap_or(0), v["ate"].as_u64().unwrap_or(0), eu)),
         "inicio" => {
@@ -451,6 +481,10 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             parada(a)?;
             let arq: String = le(&v, "arq")?;
             refaz(app, &le::<String>(&v, "id")?, true, |f| a.bib.tira(f, &arq))
+        }
+        "apaga" => {
+            a.livre(eu)?;
+            apaga(a, &le::<String>(&v, "id")?).map(|_| Value::Null)
         }
         "abre" => {
             a.livre(eu)?;
