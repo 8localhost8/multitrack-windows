@@ -171,7 +171,7 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
-        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "f9": a.holy.f9.load(Relaxed), "rede": a.rede.on()
+        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on()
     })
 }
 
@@ -273,7 +273,7 @@ fn refaz(app: &AppHandle, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) 
     // volumes mexidos enquanto as faixas eram preparadas
     for x in n.faixas.iter_mut() {
         if let Some(y) = f.faixas.iter().find(|y| y.arq == x.arq) {
-            (x.vol, x.mudo, x.lado) = (y.vol, y.mudo, y.lado);
+            (x.vol, x.ganho, x.mudo, x.lado) = (y.vol, y.ganho, y.mudo, y.lado);
         }
     }
     let novas = a.bib.abre(&n)?;
@@ -611,6 +611,9 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
                 n => n.parse::<usize>().ok().filter(|i| *i < GUIA).ok_or("canal inválido")?,
             };
             a.painel.vol[i].store(bits, Relaxed);
+            if let Some(g) = v["ganho"].as_f64() {
+                a.painel.ganho[i].store(10f32.powf(g.clamp(0.0, 10.0) as f32 / 20.0).to_bits(), Relaxed);
+            }
             if let Some(l) = v["lado"].as_f64() {
                 a.painel.lado[i].store((l as f32).clamp(-1.0, 1.0).to_bits(), Relaxed);
             }
@@ -643,12 +646,12 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             Ok(json!({"bpm": c.bpm, "inicio": c.inicio}))
         }
         "salva_volumes" => {
-            let vols: Vec<(f32, bool, f32)> = le(&v, "vols")?;
+            let vols: Vec<(f32, bool, f32, f32)> = le(&v, "vols")?;
             let id: String = le(&v, "id")?;
             let mut g = a.aberta.lock().unwrap();
             if let Some((f, _)) = g.as_mut().filter(|x| x.0.id == id && x.0.faixas.len() == vols.len()) {
-                for (x, (v, m, l)) in f.faixas.iter_mut().zip(vols) {
-                    (x.vol, x.mudo, x.lado) = (v, m, l.clamp(-1.0, 1.0));
+                for (x, (v, m, l, g)) in f.faixas.iter_mut().zip(vols) {
+                    (x.vol, x.mudo, x.lado, x.ganho) = (v, m, l.clamp(-1.0, 1.0), g.clamp(0.0, 10.0));
                 }
                 a.bib.salva(f)?;
             }
@@ -687,12 +690,12 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             *a.holy.cfg.lock().unwrap() = c;
             Ok(holy_info(a))
         }
-        // tela sem letra, como a tecla F9 do Holyrics
-        "f9" => Ok(json!(holy::troca_f9(&a.holy)?)),
         // nome da música no data show; sem texto, desiste
         "titulo" => {
             let texto: String = le::<String>(&v, "texto")?.trim().chars().take(120).collect();
-            *a.holy.titulo.lock().unwrap() = Some(holy::Titulo { texto, musica: le(&v, "id")?, segundos: v["segundos"].as_u64().unwrap_or(0).min(600) });
+            let musica: String = le(&v, "id")?;
+            let letra = a.bib.todas().iter().find(|f| f.id == musica).map(|f| f.letra.id.clone()).unwrap_or_default();
+            *a.holy.titulo.lock().unwrap() = Some(holy::Titulo { texto, musica, letra, segundos: v["segundos"].as_u64().unwrap_or(0).min(600) });
             Ok(Value::Null)
         }
         "holy_procura" => {
@@ -761,7 +764,6 @@ fn main() {
                 *a.holy.cfg.lock().unwrap() = c;
             }
             holy::segue(a.holy.clone(), painel.clone());
-            holy::vigia_f9(a.holy.clone());
             let rede = a.le("rede.json");
             *a.rede.pin.lock().unwrap() = rede["pin"].as_str().unwrap_or("").to_string();
             aplica(&a, &a.le("ajustes.json"));

@@ -721,3 +721,25 @@ fn volume_cheio_nao_estoura() {
     println!("40%: {a}, 100%: {c}, no teto {raspa}");
     assert!(c > a * 2.0 && raspa < 0.0005, "{a} {c} {raspa}");
 }
+
+#[test]
+fn ganho_aumenta_a_faixa() {
+    let mut b = banco();
+    let forca = |b: &mut Banco, g: f32| {
+        for x in &b.m.painel.ganho {
+            x.store(g.to_bits(), Relaxed);
+        }
+        b.m.painel.mestre.store(0.1f32.to_bits(), Relaxed);
+        b.m.painel.saida.store(0, Relaxed);
+        b.manda(Cmd::Vai(20 * 48000));
+        b.manda(Cmd::Toca);
+        b.anda(0.5);
+        b.som.clear();
+        b.anda(3.0);
+        b.manda(Cmd::Para);
+        (b.som.iter().map(|x| x * x).sum::<f32>() / b.som.len() as f32).sqrt()
+    };
+    let (a, c) = (forca(&mut b, 1.0), forca(&mut b, 10f32.powf(0.5)));
+    let db = 20.0 * (c / a).log10();
+    assert!((db - 10.0).abs() < 0.3, "{db} dB");
+}

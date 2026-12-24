@@ -15,7 +15,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 
 | | |
 |---|---|
-| 🎚️ **Mixer simples** | Volume, mudo, solo e lado (esquerda ou direita) em cada faixa |
+| 🎚️ **Mixer simples** | Volume, ganho de até 10 dB, mudo, solo e lado (esquerda ou direita) em cada faixa |
 | 🗣️ **Voz guia em português** | Fala a parte um compasso antes e conta a entrada |
 | ⏭️ **Salto no tempo certo** | Um clique na parte: ela entra quando a atual acabar. Dois cliques: no próximo compasso. Sempre com um fade leve |
 | 🪄 **Partes automáticas** | Lê o projeto do Ableton que vem na multitrack ou ouve a faixa guia |
@@ -25,7 +25,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
-| 📺 **Holyrics** | A letra acompanha a música, o título aparece ao trocar de música e um botão tira a letra da tela, como o F9 (letra testada com o Holyrics 2.28.1) |
+| 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
 ## Instalar
 

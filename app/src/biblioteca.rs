@@ -35,6 +35,9 @@ pub struct FaixaInfo {
     pub quadros: i64,
     pub fones: bool,
     pub vol: f32,
+    /// ganho por cima do volume, de 0 a 10 dB
+    #[serde(default)]
+    pub ganho: f32,
     pub mudo: bool,
     /// não acompanha a mudança de tom; sem valor, decide pelo nome (bateria, click, guia)
     #[serde(default)]
@@ -103,6 +106,8 @@ pub struct Guia {
     pub ini: i64,
 }
 
+/// Marca que tira a letra da tela em vez de trocar o slide.
+pub const SEM_LETRA: usize = 9999;
 /// Troca de slide da letra: no ponto `ini` da música entra o slide `slide`.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Marca {
@@ -913,7 +918,7 @@ fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Opti
     }
     w.flush().map_err(e)?;
     let nome = if guia { "Guia".into() } else { nome };
-    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
+    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, ganho: 0.0, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
     Ok((info, picos, achado))
 }
 

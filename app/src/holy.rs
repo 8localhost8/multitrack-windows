@@ -1,13 +1,13 @@
 //! Troca a letra no Holyrics junto com a música, pela API que ele abre na rede.
 //! Roda numa thread só dela: se o Holyrics travar ou sumir, o som nem fica sabendo.
 
-use crate::biblioteca::{Letra, Slide, R};
+use crate::biblioteca::{Letra, Slide, R, SEM_LETRA};
 use crate::motor::Painel;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,15 +27,13 @@ pub struct Holy {
     pub aberta: Mutex<String>,
     /// título para mostrar agora; texto vazio = desistiu da troca
     pub titulo: Mutex<Option<Titulo>>,
-    /// F9 (tela sem letra): 0 = não se sabe, 1 = desligado, 2 = ligado
-    pub f9: AtomicU8,
-    /// as permissões podem ter mudado: confere de novo
-    reve: AtomicBool,
 }
 
 pub struct Titulo {
     pub texto: String,
     pub musica: String,
+    /// letra do Holyrics ligada à música; vazio = procura pelo nome
+    pub letra: String,
     /// 0 = fica até a letra entrar
     pub segundos: u64,
 }
@@ -98,9 +96,9 @@ pub fn chama(c: &Config, acao: &str, dados: Value) -> R<Value> {
     Err(if m.contains("token") { "O Holyrics recusou o token. Confira o token e as permissões dele.".into() } else { format!("Holyrics: {m}") })
 }
 
-pub const PERMISSOES: &str = "SearchSong,GetSong,ShowSong,GetCurrentPresentation,ActionGoToIndex,GetF9,SetF9,ShowQuickPresentation,CloseCurrentPresentation";
+pub const PERMISSOES: &str = "SearchSong,GetSong,ShowSong,GetCurrentPresentation,ActionGoToIndex,SetF9,ShowQuickPresentation,CloseCurrentPresentation";
 /// as que chegaram na 0.7.1: quem já tinha o token precisa liberar
-const NOVAS: &str = "GetF9,SetF9,ShowQuickPresentation,CloseCurrentPresentation";
+const NOVAS: &str = "SetF9,ShowQuickPresentation,CloseCurrentPresentation";
 
 /// Falta de permissão vira uma explicação do que fazer.
 fn explica(c: &Config, m: String) -> String {
@@ -113,71 +111,45 @@ fn sem_ligacao(m: &str) -> bool {
     m.starts_with("Não achei") || m.contains("não respondeu")
 }
 
-/// Liga ou desliga a tela sem letra, como a tecla F9 do Holyrics.
-pub fn troca_f9(h: &Holy) -> R<bool> {
-    let c = h.cfg.lock().unwrap().clone();
-    if !c.ligado {
-        return Err("Primeiro ligue o Holyrics em Ajustes".into());
+/// O que está na tela fazendo papel de título.
+enum NoAr {
+    /// a capa da própria letra, com o tema e o artista
+    Capa(String),
+    /// sem letra com esse nome no Holyrics: só o texto
+    Texto(String),
+}
+
+/// Mostra o título como o Holyrics faz com dois cliques na letra: a capa dela.
+fn poe_titulo(c: &Config, t: &Titulo) -> R<NoAr> {
+    // com a letra escondida o título não apareceria; sem essa permissão, tenta assim mesmo
+    let _ = chama(c, "SetF9", json!({"enable": false}));
+    let capa = |id: &str| match mostra(c, &letra(c, id)?, None) {
+        Ok(0) => Err("sem capa".to_string()),
+        r => r,
+    };
+    let mut id = t.letra.clone();
+    if id.is_empty() {
+        let v = procura(c, &t.texto)?;
+        id = v.as_array().and_then(|l| l.iter().find(|x| limpa(x["titulo"].as_str().unwrap_or("")) == limpa(&t.texto))).map(|x| texto_de(&x["id"])).unwrap_or_default();
     }
-    let novo = chama(&c, "GetF9", json!({})).map(|v| v != true).and_then(|n| chama(&c, "SetF9", json!({"enable": n})).map(|_| n)).map_err(|m| explica(&c, m))?;
-    h.f9.store(1 + novo as u8, Relaxed);
-    h.reve.store(true, Relaxed);
-    Ok(novo)
-}
-
-/// Acompanha o F9 apertado no próprio Holyrics. Sem permissão, não insiste.
-pub fn vigia_f9(h: Arc<Holy>) {
-    std::thread::spawn(move || {
-        let mut visto = (String::new(), String::new());
-        let mut pode = false;
-        loop {
-            std::thread::sleep(Duration::from_millis(700));
-            let c = h.cfg.lock().unwrap().clone();
-            if !c.ligado {
-                h.f9.store(0, Relaxed);
-                visto = Default::default();
-                continue;
-            }
-            let este = (c.endereco.clone(), c.token.clone());
-            if h.reve.swap(false, Relaxed) || visto != este {
-                match chama(&c, "CheckPermissions", json!({"actions": NOVAS})) {
-                    Err(m) if sem_ligacao(&m) => {
-                        h.f9.store(0, Relaxed);
-                        visto = Default::default();
-                        std::thread::sleep(Duration::from_secs(4));
-                        continue;
-                    }
-                    r => (pode, visto) = (r.is_ok(), este),
-                }
-            }
-            if !pode {
-                h.f9.store(0, Relaxed);
-                continue;
-            }
-            match chama(&c, "GetF9", json!({})) {
-                Ok(v) => h.f9.store(1 + (v == true) as u8, Relaxed),
-                Err(_) => {
-                    h.f9.store(0, Relaxed);
-                    visto = Default::default();
-                }
-            }
-        }
-    });
-}
-
-fn poe_titulo(c: &Config, t: &str) -> R<()> {
+    if !id.is_empty() && capa(&id).is_ok() {
+        return Ok(NoAr::Capa(id));
+    }
     // < e > seriam lidos como formatação
-    let t = t.replace(['<', '>'], "");
-    // com a tela sem letra o título não apareceria
-    chama(c, "SetF9", json!({"enable": false})).and_then(|_| chama(c, "ShowQuickPresentation", json!({"text": t}))).map(|_| ()).map_err(|m| explica(c, m))
+    let texto = t.texto.replace(['<', '>'], "");
+    chama(c, "ShowQuickPresentation", json!({"text": texto})).map_err(|m| explica(c, m))?;
+    Ok(NoAr::Texto(texto))
 }
 
 /// Tira o título, mas só se ainda é ele que está na tela.
-fn tira_titulo(c: &Config, t: &str) -> R<()> {
+fn tira_titulo(c: &Config, t: &NoAr) -> R<()> {
     let v = chama(c, "GetCurrentPresentation", json!({"include_slides": true}))?;
-    let nosso = v["slides"][0]["text"].as_str().is_none_or(|x| limpa(x) == limpa(t));
-    if v["type"] == "quick_presentation" && nosso {
-        chama(c, "CloseCurrentPresentation", json!({}))?;
+    let nosso = match t {
+        NoAr::Texto(t) => v["type"] == "quick_presentation" && v["slides"][0]["text"].as_str().is_none_or(|x| limpa(x) == limpa(t)),
+        NoAr::Capa(id) => v["type"] == "song" && (texto_de(&v["song_id"]) == *id || texto_de(&v["id"]) == *id) && v["slide_number"].as_u64().is_none_or(|n| n <= 1),
+    };
+    if nosso {
+        chama(c, "CloseCurrentPresentation", json!({})).map_err(|m| explica(c, m))?;
     }
     Ok(())
 }
@@ -234,20 +206,21 @@ fn quantos_antes(tela: &[String], l: &Letra) -> usize {
 }
 
 /// Põe a música na tela e devolve quantos slides vêm antes do primeiro (capa, por exemplo).
-fn mostra(c: &Config, l: &Letra, i: usize) -> R<usize> {
+/// `None` = a capa, com o título.
+fn mostra(c: &Config, l: &Letra, i: Option<usize>) -> R<usize> {
     let ve = || chama(c, "GetCurrentPresentation", json!({"include_slides": true}));
     let nossa = |v: &Value| v["type"] == "song" && (texto_de(&v["song_id"]) == l.id || texto_de(&v["id"]) == l.id);
     let mut v = ve()?;
     // a primeira apresentação demora a abrir, e até lá o Holyrics recusa a troca de slide
     let limite = Instant::now() + Duration::from_secs(4);
     if !nossa(&v) {
-        chama(c, "ShowSong", json!({"id": l.id, "initial_index": i}))?;
+        chama(c, "ShowSong", json!({"id": l.id, "initial_index": i.unwrap_or(0)}))?;
     }
     loop {
         let r = if nossa(&v) {
             let tela: Vec<String> = v["slides"].as_array().map(|s| s.iter().map(|x| texto_de(&x["text"])).collect()).unwrap_or_default();
             let antes = quantos_antes(&tela, l);
-            chama(c, "ActionGoToIndex", json!({"index": i + antes})).map(|_| antes)
+            chama(c, "ActionGoToIndex", json!({"index": i.map_or(0, |i| i + antes)})).map(|_| antes)
         } else {
             Err("O Holyrics não abriu a letra".into())
         };
@@ -265,7 +238,8 @@ pub fn segue(h: Arc<Holy>, p: Arc<Painel>) {
         let mut na_tela = None;
         let mut qual = String::new();
         let mut espera = Instant::now();
-        let mut no_ar: Option<(String, Option<Instant>)> = None; // título na tela e quando sai
+        let mut apagou = false; // fomos nós que tiramos a letra da tela
+        let mut no_ar: Option<(NoAr, Option<Instant>)> = None; // título na tela e quando sai
         let mut cala: Option<(String, Instant)> = None; // trocando para esta música: a letra da outra não volta
         loop {
             std::thread::sleep(Duration::from_millis(40));
@@ -282,9 +256,10 @@ pub fn segue(h: Arc<Holy>, p: Arc<Painel>) {
                     }
                 } else {
                     let agora = Instant::now();
-                    match poe_titulo(&c, &t.texto) {
-                        Ok(()) => {
-                            no_ar = Some((t.texto, (t.segundos > 0).then(|| agora + Duration::from_secs(t.segundos))));
+                    match poe_titulo(&c, &t) {
+                        Ok(x) => {
+                            apagou = false;
+                            no_ar = Some((x, (t.segundos > 0).then(|| agora + Duration::from_secs(t.segundos))));
                             cala = Some((t.musica, agora + Duration::from_secs(20)));
                             (antes, na_tela) = (None, None);
                             h.erro.lock().unwrap().clear();
@@ -294,6 +269,7 @@ pub fn segue(h: Arc<Holy>, p: Arc<Painel>) {
                 }
             }
             if let Some((t, _)) = no_ar.take_if(|x| x.1.is_some_and(|f| Instant::now() >= f)) {
+                (antes, na_tela) = (None, None);
                 if let Err(m) = tira_titulo(&c, &t) {
                     *h.erro.lock().unwrap() = m;
                 }
@@ -317,14 +293,34 @@ pub fn segue(h: Arc<Holy>, p: Arc<Painel>) {
                 qual = l.id.clone();
             }
             // um respiro antes, porque o data show leva um instante para trocar
-            let Some(s) = slide_em(&l, p.leitura.load(Relaxed) + 7200).filter(|s| *s < l.slides.len()) else { continue };
+            let Some(s) = slide_em(&l, p.leitura.load(Relaxed) + 7200).filter(|s| *s < l.slides.len() || *s == SEM_LETRA) else { continue };
             if na_tela == Some(s) || Instant::now() < espera {
                 continue;
             }
-            let r = match antes {
+            if s == SEM_LETRA {
+                match chama(&c, "SetF9", json!({"enable": true})) {
+                    Ok(_) => {
+                        (apagou, na_tela) = (true, Some(s));
+                        h.erro.lock().unwrap().clear();
+                    }
+                    Err(m) => {
+                        *h.erro.lock().unwrap() = explica(&c, m);
+                        espera = Instant::now() + Duration::from_secs(3);
+                    }
+                }
+                continue;
+            }
+            let mut r = match antes {
                 Some(a) => chama(&c, "ActionGoToIndex", json!({"index": s + a})).map(|_| a),
-                None => mostra(&c, &l, s),
+                None => mostra(&c, &l, Some(s)),
             };
+            // o slide certo já está lá embaixo: agora a letra pode voltar
+            if apagou && r.is_ok() {
+                match chama(&c, "SetF9", json!({"enable": false})) {
+                    Ok(_) => apagou = false,
+                    Err(m) => r = Err(m),
+                }
+            }
             match r {
                 Ok(a) => {
                     (antes, na_tela) = (Some(a), Some(s));
@@ -384,10 +380,12 @@ mod teste {
                 let mut g = t.lock().unwrap();
                 let mut d = Value::Null;
                 match acao.as_str() {
-                    "GetF9" => d = json!(g.1),
                     "SetF9" => g.1 = v["enable"] == true,
                     "ShowQuickPresentation" => g.0 = json!({"type": "quick_presentation", "slides": [{"text": v["text"].as_str().unwrap().to_uppercase()}]}),
-                    "ShowSong" => g.0 = json!({"type": "song", "song_id": v["id"], "slides": [{"text": "LETRA"}]}),
+                    "SearchSong" => d = json!([{"id": 6, "title": "Outra com letra"}, {"id": 7, "title": "Com Letra"}]),
+                    "GetSong" => d = json!({"title": "Com letra", "slides": [{"text": "letra"}, {"text": "fim"}]}),
+                    "ShowSong" => g.0 = json!({"type": "song", "song_id": v["id"], "slide_number": 1, "slides": [{"text": "COM LETRA\nAutor"}, {"text": "LETRA"}, {"text": "FIM"}]}),
+                    "ActionGoToIndex" => g.0["slide_number"] = json!(v["index"].as_u64().unwrap() + 1),
                     "CloseCurrentPresentation" => g.0 = Value::Null,
                     "GetCurrentPresentation" => d = g.0.clone(),
                     _ => {}
@@ -411,7 +409,7 @@ mod teste {
         *h.letra.lock().unwrap() = letra("1");
         let tipo = || tela.lock().unwrap().0["type"].as_str().unwrap_or("").to_string();
         let espera = |ms| std::thread::sleep(Duration::from_millis(ms));
-        let pede = |t: &str, s| *h.titulo.lock().unwrap() = Some(Titulo { texto: t.into(), musica: "nova".into(), segundos: s });
+        let pede = |t: &str, s| *h.titulo.lock().unwrap() = Some(Titulo { texto: t.into(), musica: "nova".into(), letra: String::new(), segundos: s });
         tela.lock().unwrap().1 = true;
         segue(h.clone(), p.clone());
         // parado: o título aparece, tira o F9 e sai sozinho
@@ -438,9 +436,38 @@ mod teste {
         p.tocando.store(true, Relaxed);
         espera(1300);
         assert_eq!(tipo(), "song");
-        // F9
-        assert!(troca_f9(&h).unwrap() && tela.lock().unwrap().1);
-        assert!(!troca_f9(&h).unwrap() && !tela.lock().unwrap().1);
+        assert!(h.erro.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn capa_e_letra_que_some_sozinha() {
+        let (c, tela) = falso();
+        let h = Arc::new(Holy::default());
+        let p = Arc::new(Painel::default());
+        *h.cfg.lock().unwrap() = c;
+        let espera = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let slide = || {
+            let g = tela.lock().unwrap();
+            (g.0["song_id"].as_str().unwrap_or("").to_string(), g.0["slide_number"].as_u64().unwrap_or(0), g.1)
+        };
+        segue(h.clone(), p.clone());
+        // música com letra de mesmo nome no Holyrics: aparece a capa dela, e sai na hora marcada
+        *h.titulo.lock().unwrap() = Some(Titulo { texto: "com letra".into(), musica: "m".into(), letra: String::new(), segundos: 1 });
+        espera(500);
+        assert_eq!(slide(), ("7".into(), 1, false));
+        espera(1000);
+        assert!(tela.lock().unwrap().0.is_null());
+        // tocando: slide, some, volta já no slide certo
+        let m = |ini, slide| crate::biblioteca::Marca { ini, slide };
+        let sl = |t: &str| Slide { texto: t.into(), parte: String::new() };
+        *h.letra.lock().unwrap() = Letra { id: "7".into(), titulo: "Com letra".into(), slides: vec![sl("letra"), sl("fim")], marcas: vec![m(0, 0), m(100_000, SEM_LETRA), m(200_000, 1)] };
+        *h.aberta.lock().unwrap() = "m".into();
+        p.tocando.store(true, Relaxed);
+        for (q, quer) in [(0, (2, false)), (110_000, (2, true)), (210_000, (3, false)), (110_000, (3, true))] {
+            p.leitura.store(q, Relaxed);
+            espera(400);
+            assert_eq!(slide(), ("7".into(), quer.0, quer.1), "em {q}");
+        }
         assert!(h.erro.lock().unwrap().is_empty());
     }
 
@@ -449,7 +476,39 @@ mod teste {
     #[ignore]
     fn permissoes_ao_vivo() {
         let c: Config = serde_json::from_slice(&std::fs::read(std::env::var("HOLY_JSON").unwrap()).unwrap()).unwrap();
+        let nome = std::env::var("HOLY_LETRA").unwrap_or_default();
+        let v = procura(&c, &nome).unwrap();
+        for x in v.as_array().unwrap().iter().filter(|x| limpa(x["titulo"].as_str().unwrap()) == limpa(&nome)) {
+            println!("achei: {}, slides: {:?}", x["titulo"], letra(&c, &texto_de(&x["id"])).map(|l| l.slides.len()));
+        }
+        println!("na tela: {}", chama(&c, "GetCurrentPresentation", json!({})).unwrap()["type"]);
         println!("novas: {:?}", chama(&c, "CheckPermissions", json!({"actions": NOVAS})).map(|_| "ok"));
+    }
+
+    /// Mostra a capa no Holyrics de verdade, testa a tela sem letra e fecha. Só com a tela dele vazia.
+    #[test]
+    #[ignore]
+    fn capa_de_verdade() {
+        let c: Config = serde_json::from_slice(&std::fs::read(std::env::var("HOLY_JSON").unwrap()).unwrap()).unwrap();
+        let ve = || chama(&c, "GetCurrentPresentation", json!({"include_slides": true})).unwrap();
+        assert!(ve().is_null(), "já tem algo na tela");
+        let t = Instant::now();
+        let x = poe_titulo(&c, &Titulo { texto: std::env::var("HOLY_LETRA").unwrap(), musica: String::new(), letra: String::new(), segundos: 0 }).unwrap();
+        let v = ve();
+        println!("capa: {}, em {} ms, slide {}: {:?}", matches!(x, NoAr::Capa(_)), t.elapsed().as_millis(), v["slide_number"], v["slides"][0]["text"]);
+        std::thread::sleep(Duration::from_secs(2));
+        if let NoAr::Capa(id) = &x {
+            let l = letra(&c, id).unwrap();
+            chama(&c, "SetF9", json!({"enable": true})).unwrap();
+            println!("sem letra, indo para o slide 3: {:?}", mostra(&c, &l, Some(2)));
+            chama(&c, "SetF9", json!({"enable": false})).unwrap();
+            println!("slide {} da tela", ve()["slide_number"]);
+            chama(&c, "ActionGoToIndex", json!({"index": 0})).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        tira_titulo(&c, &x).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        println!("fechou: {}", ve().is_null());
     }
 
     /// Com o Holyrics aberto e nada na tela dele:
@@ -463,7 +522,7 @@ mod teste {
         println!("antes: {}", chama(&c, "GetCurrentPresentation", json!({})).unwrap()["name"]);
         for i in [2, 4, 0] {
             let t = Instant::now();
-            let a = mostra(&c, &l, i).unwrap();
+            let a = mostra(&c, &l, Some(i)).unwrap();
             println!("slide {} em {} ms, {a} antes", i + 1, t.elapsed().as_millis());
             std::thread::sleep(Duration::from_millis(400));
             let v = chama(&c, "GetCurrentPresentation", json!({"include_slides": true})).unwrap();

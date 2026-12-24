@@ -71,7 +71,7 @@ dialog .lista button{display:block;width:100%;text-align:left;margin-bottom:6px;
 button:disabled{opacity:.4}.pausado{opacity:.35;pointer-events:none}
 @media(max-height:700px){.onda-linha{height:118px}.pad,.voz{height:104px}}
 
-#f9[aria-pressed=true],#click[aria-pressed=true]{background:var(--rosa);color:#fff;box-shadow:none}#tempo{min-width:176px}
+#click[aria-pressed=true]{background:var(--rosa);color:#fff;box-shadow:none}#tempo{min-width:176px}
 .editor .linha{gap:6px 8px}.passo{display:flex;align-items:center;gap:6px;margin-left:auto}.passo b{min-width:124px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}.passo button{width:48px}
 #botoesGuia{width:100%}#botoesGuia button{font-weight:600}#botoesGuia [aria-pressed=true]{background:var(--rosa);color:#fff;box-shadow:none}#guiaDica b{color:var(--texto)}
 #chips{position:absolute;inset:0;pointer-events:none;overflow:hidden}#chips span{position:absolute;bottom:17px;background:var(--rosa);color:#fff;font-size:12px;font-weight:700;border-radius:4px;padding:2px 6px;white-space:nowrap}#chips span.so{width:7px;height:14px;padding:0;border-radius:2px}
@@ -106,6 +106,7 @@ dialog input[type=password]{width:100%;height:46px;font:inherit;font-size:18px;b
 
 .lado{position:relative;height:16px;border-radius:4px;background:var(--trilho);cursor:ew-resize;touch-action:none;display:flex;justify-content:space-between;align-items:center;padding:0 5px;overflow:hidden;flex:none}
 .lado::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--fraco);opacity:.55}.lado i{position:absolute;top:0;bottom:0;background:var(--ciano)}.fones .lado i{background:var(--rosa)}.lado small{position:relative;font-size:10px;font-weight:700;color:var(--fraco)}.lado.fora small{color:var(--texto)}
+.ganho{position:relative;height:16px;border-radius:4px;background:var(--trilho);cursor:ew-resize;touch-action:none;display:flex;justify-content:space-between;align-items:center;padding:0 5px;overflow:hidden;flex:none}.ganho i{position:absolute;left:0;top:0;bottom:0;background:#f5c518}.ganho small{position:relative;font-size:10px;font-weight:700;color:var(--fraco);white-space:nowrap}.ganho.fora small{color:var(--texto)}.cel .mixer .ganho,#padvol .ganho{display:none}.cel dialog .ganho{height:44px;padding:0 12px}.cel dialog .ganho small{font-size:14px}
 .separado .lado{opacity:.35;pointer-events:none}#padvol .lado{display:none}
 .volta{padding-top:21px}.volta button{min-height:56px;padding:6px;font-size:13px;white-space:normal}
 #setlist li>button:first-child{grid-template-columns:20px 42px 1fr 36px 34px}

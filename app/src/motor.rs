@@ -152,6 +152,8 @@ pub enum Lixo {
 
 pub struct Painel {
     pub vol: [AtomicU32; MAX_CANAIS],
+    /// ganho por cima do volume (1 = 0 dB)
+    pub ganho: [AtomicU32; MAX_CANAIS],
     pub calado: [AtomicBool; MAX_CANAIS],
     /// -1 esquerda, 0 meio, 1 direita
     pub lado: [AtomicU32; MAX_CANAIS],
@@ -199,6 +201,7 @@ impl Default for Painel {
         let um = 1f32.to_bits();
         Painel {
             vol: std::array::from_fn(|_| AtomicU32::new(um)),
+            ganho: std::array::from_fn(|_| AtomicU32::new(um)),
             calado: std::array::from_fn(|_| AtomicBool::new(false)),
             lado: std::array::from_fn(|_| AtomicU32::new(0)),
             pico: std::array::from_fn(|_| AtomicU32::new(0)),
@@ -877,7 +880,7 @@ impl Motor {
         // ganho de cada canal anda em linha reta dentro do bloco, sem estalo
         let alvo = |c: usize| {
             let v = if p.calado[c].load(Relaxed) { 0.0 } else { f(&p.vol[c]) };
-            v * v * 1.5625 // 80% do bloco = volume original
+            v * v * 1.5625 * f(&p.ganho[c]) // 80% do bloco = volume original
         };
         let mut picos = [0f32; MAX_CANAIS];
         // com click e banda separados por lado, o ajuste de cada faixa não vale
