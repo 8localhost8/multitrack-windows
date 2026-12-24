@@ -298,8 +298,17 @@ pub fn do_texto(n: &str) -> DoNome {
     };
     let mut ficam: Vec<&str> = vec![];
     let partes: Vec<&str> = n.split(['-', '_', '(', ')', '[', ']', '|']).map(str::trim).filter(|x| !x.is_empty()).collect();
+    // "G# 68.00", "Tom G 72 bpm": tom e andamento no mesmo pedaço
+    let tom_e_bpm = |x: &str| {
+        let x = x.to_lowercase().strip_suffix("bpm").map_or(x, |y| &x[..y.len()]).trim();
+        let (a, b) = x.rsplit_once(char::is_whitespace)?;
+        let b = b.replace(',', ".").parse::<f64>().ok().filter(|v| (20.0..=400.0).contains(v))?;
+        Some((tom(a)?, b))
+    };
     for (i, x) in partes.iter().enumerate() {
-        if let (None, Some(b)) = (r.bpm, so_bpm(x)) {
+        if let (true, true, true, Some((t, b))) = (i > 0, r.tom.is_empty(), r.bpm.is_none(), tom_e_bpm(x)) {
+            (r.tom, r.bpm) = (t, Some(b));
+        } else if let (None, Some(b)) = (r.bpm, so_bpm(x)) {
             r.bpm = Some(b);
         } else if let (true, true, Some(t)) = (i > 0, r.tom.is_empty(), tom(x)) {
             r.tom = t;
@@ -334,6 +343,9 @@ mod teste {
         let v = |n: &str| { let d = do_texto(n); (d.nome, d.tom, d.bpm) };
         assert_eq!(v("Melhor Lugar-Melhor Lugar-Eb-74.00bpm"), ("Melhor Lugar".into(), "Eb".into(), Some(74.0)));
         assert_eq!(v("Santo Pra Sempre - Tom A# - 72 BPM"), ("Santo Pra Sempre".into(), "Bb".into(), Some(72.0)));
+        assert_eq!(v("Sobre as Aguas-Felipe Rodrigues- G# 68.00"), ("Sobre as Aguas - Felipe Rodrigues".into(), "Ab".into(), Some(68.0)));
+        assert_eq!(v("Saudade - Bb 120 bpm"), ("Saudade".into(), "Bb".into(), Some(120.0)));
+        assert_eq!(v("Salmo - Parte 23"), ("Salmo - Parte 23".into(), "".into(), None));
         assert_eq!(v("vs"), ("vs".into(), "".into(), None));
         assert_eq!(v("Bem-aventurados"), ("Bem-aventurados".into(), "".into(), None));
         assert_eq!(v("Ousado Amor (F#m)"), ("Ousado Amor".into(), "Gbm".into(), None));

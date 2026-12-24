@@ -13,6 +13,8 @@ pub const PAD: usize = 65;
 pub const CLICK: usize = 66;
 const EMENDA: i64 = 288; // 6 ms
 const BLOCO: usize = 128;
+/// acima disso o limitador abaixa o som em vez de deixar estourar
+const TETO: f32 = 0.89;
 
 pub struct Faixa {
     pub mapa: Arc<Mmap>,
@@ -131,7 +133,8 @@ pub enum Cmd {
     Toca,
     Pausa,
     Para,
-    Pula(usize),
+    /// vai para a parte: `true` = quando a atual acabar, `false` = no próximo compasso
+    Pula(usize, bool),
     Vai(i64),
     Fade,
     Aviso(usize),
@@ -162,8 +165,8 @@ pub struct Painel {
     pub guias: AtomicBool,
     /// "três, quatro" depois da guia
     pub conta_guia: AtomicBool,
-    /// 0 = salta no próximo compasso, 1 = salta no fim da parte
-    pub salto: AtomicU32,
+    /// batidas de fade ao saltar de uma parte para outra; 0 = corte seco
+    pub fade_parte: AtomicU32,
     pub fade_s: AtomicU32,
     /// click do próprio app tocando junto com a música
     pub click: AtomicBool,
@@ -205,7 +208,7 @@ impl Default for Painel {
             contar: AtomicU32::new(0),
             guias: AtomicBool::new(true),
             conta_guia: AtomicBool::new(true),
-            salto: AtomicU32::new(0),
+            fade_parte: AtomicU32::new(1),
             fade_s: AtomicU32::new(4),
             click: AtomicBool::new(false),
             click_conta: AtomicBool::new(false),
@@ -245,6 +248,8 @@ struct Troca {
     /// None = fim da música
     k: Option<usize>,
     contigua: bool,
+    /// quando a passagem começa a soar: depois disso não dá para desistir
+    de: i64,
 }
 
 /// Leitura tocando: no instante `t0` está na amostra `q0` do arquivo.
@@ -254,22 +259,33 @@ struct Cabeca {
     q0: i64,
     entra: i64, // duração da entrada suave
     sai: i64,   // instante em que começa a sair, ou MAX
+    some: i64,  // duração da saída
+    corta: i64, // parada seca (stop), mesmo no meio de um fade, ou MAX
 }
 
 impl Cabeca {
     fn q(&self, t: i64) -> i64 {
         self.q0 + t - self.t0
     }
-    fn ganho(&self, t: i64) -> f32 {
-        if t < self.t0 || t >= self.sai.saturating_add(EMENDA) {
+    fn acaba(&self) -> i64 {
+        self.sai.saturating_add(self.some).min(self.corta.saturating_add(EMENDA))
+    }
+    /// `seco`: click e guia não fazem fade, trocam no fim dele para continuar claros nos fones.
+    fn ganho(&self, t: i64, seco: bool) -> f32 {
+        if t < self.t0 || t >= self.acaba() {
             return 0.0;
         }
+        let (entra, some) = if seco { (self.entra.min(EMENDA), self.some.min(EMENDA)) } else { (self.entra, self.some) };
+        let (t0, sai) = (self.t0 + self.entra - entra, self.sai.saturating_add(self.some - some));
         let mut g = 1.0;
-        if t - self.t0 < self.entra {
-            g = (t - self.t0) as f32 / self.entra as f32;
+        if t - t0 < entra {
+            g = (t - t0).max(0) as f32 / entra as f32;
         }
-        if t > self.sai {
-            g *= 1.0 - (t - self.sai) as f32 / EMENDA as f32;
+        if t > sai {
+            g *= 1.0 - (t - sai) as f32 / some as f32;
+        }
+        if t > self.corta {
+            g *= 1.0 - (t - self.corta) as f32 / EMENDA as f32;
         }
         g
     }
@@ -291,6 +307,8 @@ pub struct Motor {
     cabecas: [Option<Cabeca>; 4],
     troca: Option<Troca>,
     fila: Option<usize>,
+    /// a parte da fila espera a atual acabar
+    no_fim: bool,
     corrigiu: bool,
     falas: [Option<Fala>; 24],
     /// entrada (no arquivo) da última guia já anunciada nesta passagem
@@ -303,6 +321,8 @@ pub struct Motor {
     ganhos: [f32; MAX_CANAIS],
     lados: [f32; MAX_CANAIS],
     ganho_mestre: f32,
+    /// limitador de cada saída: quanto o som está sendo segurado
+    segura: [f32; 4],
     fade: f32,
     fade_passo: f32,
     pad: [Option<(Arc<Vec<f32>>, usize, f32, bool)>; 3],
@@ -349,6 +369,7 @@ impl Motor {
             cabecas: [None; 4],
             troca: None,
             fila: None,
+            no_fim: false,
             corrigiu: false,
             falas: [None; 24],
             guia_ate: i64::MIN,
@@ -358,6 +379,7 @@ impl Motor {
             ganhos: [0.0; MAX_CANAIS],
             lados: [0.0; MAX_CANAIS],
             ganho_mestre: 0.0,
+            segura: [1.0; 4],
             fade: 1.0,
             fade_passo: 0.0,
             pad: [None, None, None],
@@ -453,7 +475,7 @@ impl Motor {
         self.guia_ate = i64::MIN;
         self.cabecas = [None; 4];
         let entra = if q > 0 { EMENDA } else { 0 };
-        self.solta_cabeca(Cabeca { t0: t, q0: q, entra, sai: i64::MAX });
+        self.solta_cabeca(Cabeca { t0: t, q0: q, entra, sai: i64::MAX, some: EMENDA, corta: i64::MAX });
         self.troca = None;
         self.fila = None;
         self.tocando = true;
@@ -464,7 +486,7 @@ impl Motor {
         for c in self.cabecas.iter_mut() {
             match c {
                 Some(x) if x.t0 > t => *c = None,
-                Some(x) => x.sai = x.sai.min(t),
+                Some(x) => x.corta = x.corta.min(t),
                 None => {}
             }
         }
@@ -475,7 +497,7 @@ impl Motor {
         self.fila = None;
     }
 
-    fn pula(&mut self, k: usize) {
+    fn pula(&mut self, k: usize, no_fim: bool) {
         let Some(m) = self.m.clone() else { return };
         if k >= m.itens.len() {
             return;
@@ -484,9 +506,14 @@ impl Motor {
             self.pos0 = m.inicio_de(k);
             return;
         }
-        self.fila = if self.fila == Some(k) { None } else { Some(k) };
+        if !no_fim && self.fila == Some(k) && !self.no_fim {
+            return;
+        }
+        // tocar de novo na parte que está esperando desiste dela
+        self.fila = if no_fim && self.fila == Some(k) { None } else { Some(k) };
+        self.no_fim = no_fim;
         if let Some(p) = self.troca {
-            if ((p.t - self.t) as f64) < (m.batida * 0.6).max(EMENDA as f64 * 2.0) {
+            if ((p.t - self.t) as f64) < (m.batida * 0.6).max(EMENDA as f64 * 2.0) || self.t + EMENDA >= p.de {
                 return; // tarde demais: vale para o próximo compasso
             }
             self.desfaz();
@@ -594,13 +621,19 @@ impl Motor {
     fn marca(&mut self, m: &Musica, k: Option<usize>, t: i64, aviso: i64, pedido: bool) {
         let agora_q = self.seg_q + t - self.seg_t;
         let contigua = matches!(k, Some(k) if (m.itens[k].ini - agora_q).abs() <= 2);
+        let mut de = t;
         if !contigua {
-            let antes = k.map_or(EMENDA, |k| EMENDA.min(m.itens[k].ini)).min(t - self.t).max(0);
-            for c in self.cabecas.iter_mut().flatten() {
-                c.sai = c.sai.min(t - EMENDA.min(t - self.t).max(0));
+            // as duas partes se cruzam nas últimas batidas: o tempo 1 da nova já chega inteiro
+            let batidas = self.painel.fade_parte.load(Relaxed).min(4) as f64;
+            let passagem = if k.is_some() { ((if m.batida > 0.0 { m.batida } else { SR * 0.5 }) * batidas) as i64 } else { 0 };
+            let some = passagem.max(EMENDA).min(t - self.t).max(1);
+            de = t - some;
+            for c in self.cabecas.iter_mut().flatten().filter(|c| c.sai > de) {
+                (c.sai, c.some) = (de, some);
             }
             if let Some(k) = k {
-                self.solta_cabeca(Cabeca { t0: t - antes, q0: m.itens[k].ini - antes, entra: antes, sai: i64::MAX });
+                let antes = some.min(m.itens[k].ini).max(0);
+                self.solta_cabeca(Cabeca { t0: t - antes, q0: m.itens[k].ini - antes, entra: antes, sai: i64::MAX, some: EMENDA, corta: i64::MAX });
             }
         }
         if let Some(k) = k {
@@ -611,7 +644,7 @@ impl Motor {
                 self.abafa = (c, t);
             }
         }
-        self.troca = Some(Troca { t, k, contigua });
+        self.troca = Some(Troca { t, k, contigua, de });
     }
 
     fn planeja(&mut self) {
@@ -652,7 +685,7 @@ impl Motor {
         let ja = |q: i64| if com_grade { m.grade(q + 1000, 1.0) } else { q };
         let folga = 2400;
 
-        let fim_da_parte = self.painel.salto.load(Relaxed) == 1;
+        let fim_da_parte = self.no_fim;
         // guia marcada no meio da parte
         if com_grade && self.painel.guias.load(Relaxed) && (self.fila.is_none() || fim_da_parte) {
             let ini = m.itens[self.k].ini;
@@ -673,11 +706,8 @@ impl Motor {
         };
 
         if let Some(k) = self.fila {
-            let barra = if com_grade { m.grade(q + 1000, m.tempos as f64) } else { q };
-            let (mut aviso, mut alvo) = (barra, barra + comp);
-            if com_grade {
-                alvo = m.grade(barra + comp - 100, m.tempos as f64);
-            }
+            // já: a próxima linha de compasso que ainda dá tempo de passar; a voz avisa no que sobrar
+            let (mut aviso, mut alvo) = if com_grade { (ja(q), m.grade(q + (m.batida * 1.2) as i64, m.tempos as f64)) } else { (q, q + comp) };
             if alvo >= fim - 480 || fim_da_parte {
                 alvo = fim;
                 aviso = fim - comp;
@@ -685,7 +715,7 @@ impl Motor {
                     aviso = ja(q);
                 }
             }
-            if aviso - q < folga + adianta(self, k, alvo, true) || (self.corrigiu && !fim_da_parte) {
+            if !fim_da_parte || aviso - q < folga + adianta(self, k, alvo, true) {
                 self.corrigiu = false;
                 self.marca(&m, Some(k), para_t(alvo), para_t(aviso.min(alvo)), true);
             }
@@ -717,15 +747,23 @@ impl Motor {
                         self.pos0 = pos.min(m.duracao() - 1).max(0);
                     } else {
                         // partes mudaram com a música tocando: continua no mesmo ponto do arquivo
-                        let q = self.seg_q + self.t - self.seg_t;
-                        if matches!(self.troca, Some(p) if p.t - self.t > EMENDA * 2) {
-                            self.desfaz();
+                        let (mut q, mut t0) = (self.seg_q + self.t - self.seg_t, self.t);
+                        match self.troca {
+                            // já está passando para a outra parte: termina a passagem e segue nela
+                            Some(Troca { t, k: Some(k), contigua: false, de }) if self.t + EMENDA >= de => {
+                                if let Some(i) = self.m.as_ref().and_then(|v| v.itens.get(k)) {
+                                    (q, t0) = (i.ini, t);
+                                    self.troca = None;
+                                }
+                            }
+                            Some(p) if p.t - self.t > EMENDA * 2 => self.desfaz(),
+                            _ => {}
                         }
                         if self.troca.is_none() {
                             if let Some(k) = m.itens.iter().position(|i| q >= i.ini && q < i.fim) {
                                 self.k = k;
                                 self.seg_q = q;
-                                self.seg_t = self.t;
+                                self.seg_t = t0;
                             } else {
                                 self.para();
                                 self.pos0 = 0;
@@ -765,7 +803,7 @@ impl Motor {
                     self.para();
                     self.pos0 = 0;
                 }
-                Cmd::Pula(k) => self.pula(k),
+                Cmd::Pula(k, no_fim) => self.pula(k, no_fim),
                 Cmd::Vai(p) => {
                     let tocava = self.tocando;
                     self.para();
@@ -861,7 +899,7 @@ impl Motor {
                 for cab in self.cabecas.iter().flatten() {
                     for i in 0..n {
                         let t = self.t + i as i64;
-                        let e = cab.ganho(t);
+                        let e = cab.ganho(t, fx.fones || fx.guia);
                         if e > 0.0 {
                             let (a, b) = fx.ler(cab.q(t));
                             let mut g = e * (g0 + (g1 - g0) * i as f32 / n as f32);
@@ -905,7 +943,7 @@ impl Motor {
                     }
                     _ if junto => {
                         for c in self.cabecas.iter().flatten() {
-                            let e = c.ganho(t);
+                            let e = c.ganho(t, true);
                             if e > 0.0 {
                                 x += e * toque(c.q(t) as f64, m.inicio);
                             }
@@ -989,28 +1027,49 @@ impl Motor {
         }
         // saída
         let gm = f(&p.mestre);
-        let gm1 = self.ganho_mestre + (gm * gm - self.ganho_mestre) * 0.25;
+        // 80% = volume original, como nas faixas; acima disso o limitador segura os picos
+        let gm1 = self.ganho_mestre + (gm * gm * 1.5625 - self.ganho_mestre) * 0.25;
         let gm0 = std::mem::replace(&mut self.ganho_mestre, gm1);
         let modo = p.saida.load(Relaxed);
         let mudo = p.mudo.load(Relaxed);
         let mut pm = 0f32;
-        for (i, q) in out.chunks_exact_mut(ch).enumerate() {
+        let mut sons = [[0f32; 4]; BLOCO];
+        let mut topo = [0f32; 4];
+        for (i, s) in sons.iter_mut().enumerate().take(n) {
             let g = gm0 + (gm1 - gm0) * i as f32 / n as f32;
             let (b, h) = (banda[i], fones[i]);
-            let mut s = [0f32; 4];
             match modo {
                 1 if ch >= 2 => {
                     s[0] = (h[0] + h[1]) * 0.5;
                     s[1] = (b[0] + b[1]) * 0.5;
                 }
-                2 if ch >= 4 => s = [b[0], b[1], h[0], h[1]],
+                2 if ch >= 4 => *s = [b[0], b[1], h[0], h[1]],
                 _ => {
                     s[0] = b[0] + h[0];
                     s[1] = b[1] + h[1];
                 }
             }
-            for x in s.iter_mut() {
-                *x = suave(*x * g);
+            for (x, t) in s.iter_mut().zip(&mut topo) {
+                *x *= g;
+                *t = t.max(x.abs());
+            }
+        }
+        // o que sai junto é segurado junto; o click separado não abaixa a banda
+        if !(modo == 1 && ch >= 2) {
+            for (a, b) in [(0, 1), (2, 3)] {
+                topo[a] = topo[a].max(topo[b]);
+                topo[b] = topo[a];
+            }
+        }
+        let antes = self.segura;
+        for (g, t) in self.segura.iter_mut().zip(topo) {
+            let alvo = if t > TETO { TETO / t } else { 1.0 };
+            *g = if alvo < *g { alvo } else { *g + (alvo - *g) * 0.02 };
+        }
+        for (i, q) in out.chunks_exact_mut(ch).enumerate() {
+            let mut s = sons[i];
+            for (c, x) in s.iter_mut().enumerate() {
+                *x = suave(*x * (antes[c] + (self.segura[c] - antes[c]) * (i as f32 / 16.0).min(1.0)));
                 pm = pm.max(x.abs());
             }
             if !mudo {
@@ -1030,7 +1089,7 @@ impl Motor {
         p.pico_mestre.fetch_max(pm.to_bits(), Relaxed);
         self.t += n as i64;
         for c in self.cabecas.iter_mut() {
-            if matches!(c, Some(x) if self.t >= x.sai.saturating_add(EMENDA)) {
+            if matches!(c, Some(x) if self.t >= x.acaba()) {
                 *c = None;
             }
         }

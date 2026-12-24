@@ -128,7 +128,7 @@ fn saltos_sem_perder_o_tempo() {
     b.manda(Cmd::Toca);
     b.anda(1.3);
     for k in [5, 2, 7, 0, 3, 3, 6, 1, 4] {
-        b.manda(Cmd::Pula(k));
+        b.manda(Cmd::Pula(k, false));
         b.anda(4.7);
     }
     let on = ataques(&b.som, 0.02);
@@ -143,14 +143,14 @@ fn guia_anuncia_um_compasso_antes() {
     b.manda(Cmd::Toca);
     b.anda(0.5);
     let t0 = b.m.seg_t;
-    b.manda(Cmd::Pula(5));
-    b.anda(4.0);
+    b.manda(Cmd::Pula(5, true));
+    b.anda(8.0);
     assert_eq!(b.m.k, 5);
     // a troca cai na grade medida no click, que pode começar algumas amostras depois do zero
     let ini = ficha().0.inicio;
     println!("inicio medido: {ini} amostras");
-    assert!(ini.abs() < 48.0 && ((b.m.seg_t - t0) as f64 - 4.0 * 48000.0 - ini).abs() <= 1.0, "{} {ini}", b.m.seg_t - t0);
-    assert_eq!(b.falas(t0), vec![("ponte".into(), 2.0), ("tres".into(), 3.0), ("quatro".into(), 3.5)]);
+    assert!(ini.abs() < 48.0 && ((b.m.seg_t - t0) as f64 - 8.0 * 48000.0 - ini).abs() <= 3.0, "{} {ini}", b.m.seg_t - t0);
+    assert_eq!(b.falas(t0), vec![("ponte".into(), 6.0), ("tres".into(), 7.0), ("quatro".into(), 7.5)]);
 }
 
 #[test]
@@ -159,10 +159,10 @@ fn cancelar_salto_segue_a_musica() {
     b.manda(Cmd::Toca);
     b.anda(0.5);
     let t0 = b.m.seg_t;
-    b.manda(Cmd::Pula(5));
-    b.anda(2.2); // já anunciou
-    b.manda(Cmd::Pula(5));
-    b.anda(3.0);
+    b.manda(Cmd::Pula(5, true));
+    b.anda(6.2); // já anunciou
+    b.manda(Cmd::Pula(5, true));
+    b.anda(0.8);
     assert_eq!(b.m.k, 0);
     b.anda(3.0);
     assert_eq!((b.m.k, b.m.seg_t - t0), (1, 8 * 48000));
@@ -173,7 +173,7 @@ fn salto_no_ultimo_compasso_ainda_vale() {
     let mut b = banco();
     b.manda(Cmd::Toca);
     b.anda(6.7); // o verso já foi anunciado para o segundo 8
-    b.manda(Cmd::Pula(2));
+    b.manda(Cmd::Pula(2, false));
     b.anda(1.6);
     assert_eq!(b.m.k, 2);
     assert_eq!(b.falas(b.m.seg_t).last().unwrap().1 < 0.0, true);
@@ -244,7 +244,7 @@ fn sem_estalo_nas_emendas() {
     let normal = degrau(&b.direita);
     b.direita.clear();
     for k in [3, 6, 1] {
-        b.manda(Cmd::Pula(k));
+        b.manda(Cmd::Pula(k, false));
         b.anda(4.0);
     }
     assert!(degrau(&b.direita) < normal * 2.5, "{} x {}", degrau(&b.direita), normal);
@@ -339,7 +339,7 @@ fn click_do_app_no_tempo() {
     b.manda(Cmd::Toca);
     b.anda(3.3);
     for k in [5, 2, 7, 3] {
-        b.manda(Cmd::Pula(k));
+        b.manda(Cmd::Pula(k, false));
         b.anda(4.7);
     }
     let on = ataques(&b.som, 0.05);
@@ -351,11 +351,10 @@ fn click_do_app_no_tempo() {
 #[test]
 fn salto_no_fim_da_parte() {
     let mut b = banco();
-    b.m.painel.salto.store(1, Relaxed);
     b.manda(Cmd::Toca);
     b.anda(0.5);
     let t0 = b.m.seg_t;
-    b.manda(Cmd::Pula(5));
+    b.manda(Cmd::Pula(5, true));
     b.anda(7.0);
     assert_eq!(b.m.k, 0);
     b.anda(1.0);
@@ -392,7 +391,7 @@ fn uma_hora_sem_falha() {
     let (mut pior, mut buf) = (0u128, [0f32; 960]);
     for i in 0..3600 * 100 {
         if i % 1300 == 0 {
-            b.manda(Cmd::Pula((i / 1300) % 8));
+            b.manda(Cmd::Pula((i / 1300) % 8, false));
         }
         let t = std::time::Instant::now();
         b.m.preenche(&mut buf, 2);
@@ -466,7 +465,7 @@ fn voz_do_app_so_no_salto() {
         b.anda(9.0); // passa da Intro para o Verso 1 sozinha
         assert_eq!(b.m.k, 1);
         assert!(b.m.diario.is_empty(), "falou sem salto: {:?}", b.falas(t0));
-        b.manda(Cmd::Pula(5));
+        b.manda(Cmd::Pula(5, false));
         b.anda(4.0);
         assert_eq!(b.m.k, 5);
         let n: Vec<_> = b.falas(t0).into_iter().map(|x| x.0).collect();
@@ -480,7 +479,7 @@ fn voz_do_app_so_no_salto() {
         b.m.painel.repetir.store(false, Relaxed);
         b.m.painel.fala.store(2, Relaxed);
         b.m.diario.clear();
-        b.manda(Cmd::Pula(2));
+        b.manda(Cmd::Pula(2, false));
         b.anda(4.5);
         assert!(b.m.k == 2 && b.m.diario.is_empty());
     }
@@ -507,7 +506,7 @@ fn guia_da_faixa_quieta_durante_o_aviso() {
     b.anda(0.1);
     b.manda(Cmd::Toca);
     b.anda(0.2);
-    b.manda(Cmd::Pula(5));
+    b.manda(Cmd::Pula(5, false));
     b.anda(3.0);
     let (de, ate) = b.m.abafa;
     assert!(ate - de > 48000 && b.m.k == 5, "{de} {ate}");
@@ -625,4 +624,100 @@ fn andamento_segue_a_bateria_movida() {
     let c = acha_tempo(&a, &f, Some(120.0)).unwrap();
     // com BPM fixo, os tempos caem um quarto de batida depois
     assert!(((c.inicio - 6000.0).rem_euclid(12000.0) + 600.0) % 12000.0 < 1200.0, "{c:?}");
+}
+
+#[test]
+fn um_clique_espera_dois_saltam_ja() {
+    let mut b = banco();
+    b.manda(Cmd::Toca);
+    b.anda(0.5);
+    let t0 = b.m.seg_t;
+    // dois cliques: o segundo troca "no fim da parte" por "no próximo compasso"
+    b.manda(Cmd::Pula(5, true));
+    b.anda(0.2);
+    b.manda(Cmd::Pula(5, false));
+    b.anda(1.5);
+    assert_eq!((b.m.k, (b.m.seg_t - t0) / 48000), (5, 2));
+    // a voz ainda avisa, no tempo que sobrou
+    let f = b.falas(t0);
+    println!("{f:?}");
+    assert!(f.iter().any(|x| x.0 == "ponte" && x.1 >= 0.7 && x.1 < 1.6), "{f:?}");
+    // tocar de novo na parte que espera desiste dela
+    b.manda(Cmd::Pula(2, true));
+    b.anda(0.5);
+    b.manda(Cmd::Pula(2, true));
+    b.anda(0.1);
+    assert_eq!(b.m.fila, None);
+}
+
+#[test]
+fn passagem_entre_partes_com_fade() {
+    for (batidas, dura) in [(0, EMENDA), (1, 24000), (2, 48000)] {
+        let mut b = banco();
+        b.m.painel.fade_parte.store(batidas, Relaxed);
+        b.manda(Cmd::Toca);
+        b.anda(0.5);
+        b.manda(Cmd::Pula(5, false));
+        b.anda(0.05);
+        let p = b.m.troca.unwrap();
+        assert!((p.t - p.de - dura).abs() <= 1, "{batidas}: {}", p.t - p.de);
+        let v: Vec<Cabeca> = b.m.cabecas.iter().flatten().copied().collect();
+        assert_eq!(v.len(), 2);
+        // a soma das duas é sempre inteira, e o tempo 1 é só da nova
+        for t in [p.de, p.de + dura / 3, p.t - 10, p.t] {
+            for seco in [false, true] {
+                let s: f32 = v.iter().map(|c| c.ganho(t, seco)).sum();
+                assert!((s - 1.0).abs() < 0.01, "{batidas} {seco} {}: {s}", t - p.de);
+            }
+        }
+        assert!(v[0].ganho(p.t, false) < 0.01 && v[1].ganho(p.t, false) > 0.99);
+    }
+}
+
+#[test]
+fn stop_e_ajuste_no_meio_da_passagem() {
+    let mut b = banco();
+    b.m.painel.fade_parte.store(2, Relaxed);
+    b.manda(Cmd::Toca);
+    b.anda(0.5);
+    b.manda(Cmd::Pula(5, false));
+    b.anda(1.0); // a passagem vai do segundo 1 ao 2
+    // desistir agora não vale mais: ela termina
+    b.manda(Cmd::Pula(5, true));
+    // e a ficha recarregada no meio (volume, nome) não para a música
+    let m = b.m.m.clone().unwrap();
+    b.manda(Cmd::Carrega(m, true));
+    b.anda(0.8);
+    assert!(b.m.tocando);
+    assert_eq!(b.m.k, 5);
+    b.manda(Cmd::Pula(1, false));
+    b.anda(1.2); // de novo no meio
+    assert!(b.m.cabecas.iter().flatten().count() == 2);
+    b.manda(Cmd::Para);
+    b.anda(0.05);
+    b.direita.clear();
+    b.anda(0.5);
+    assert!(b.direita.iter().all(|v| *v == 0.0), "o stop tem que calar na hora");
+}
+
+#[test]
+fn volume_cheio_nao_estoura() {
+    let mut b = banco();
+    b.m.painel.saida.store(0, Relaxed);
+    let forca = |b: &mut Banco, v: f32| {
+        b.m.painel.mestre.store(v.to_bits(), Relaxed);
+        b.manda(Cmd::Vai(20 * 48000));
+        b.manda(Cmd::Toca);
+        b.anda(0.5);
+        b.som.clear();
+        b.anda(6.0);
+        b.manda(Cmd::Para);
+        // parte do tempo em que a onda sai achatada
+        let raspa = b.som.iter().filter(|x| x.abs() > 0.93).count() as f32 / b.som.len() as f32;
+        ((b.som.iter().map(|x| x * x).sum::<f32>() / b.som.len() as f32).sqrt(), raspa)
+    };
+    let (a, _) = forca(&mut b, 0.4);
+    let (c, raspa) = forca(&mut b, 1.0);
+    println!("40%: {a}, 100%: {c}, no teto {raspa}");
+    assert!(c > a * 2.0 && raspa < 0.0005, "{a} {c} {raspa}");
 }

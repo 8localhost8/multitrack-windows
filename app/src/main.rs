@@ -185,7 +185,7 @@ fn aplica(a: &App, v: &Value) {
     p.contar.store(if v["contar"] == true { 1 } else { u("contar", 0) }, Relaxed);
     p.guias.store(b("guias", true), Relaxed);
     p.conta_guia.store(b("contaGuia", true), Relaxed);
-    p.salto.store(u("salto", 0), Relaxed);
+    p.fade_parte.store(u("fadeP", 1), Relaxed);
     p.fade_s.store(u("fadeS", 4), Relaxed);
     p.click_som.store(u("clickSom", 0), Relaxed);
     p.click_sub.store(u("clickSub", 1), Relaxed);
@@ -357,7 +357,8 @@ fn faz(a: &App, o: &str, v: Option<i64>) -> R<()> {
         "toca" => Cmd::Toca,
         "pausa" => Cmd::Pausa,
         "para" => Cmd::Para,
-        "pula" => Cmd::Pula(n as usize),
+        "pula" => Cmd::Pula(n as usize, true),
+        "pula_ja" => Cmd::Pula(n as usize, false),
         "vai" => Cmd::Vai(n),
         "fade" => Cmd::Fade,
         "repetir" => {
