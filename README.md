@@ -24,7 +24,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
-| 📺 **Holyrics** | A letra acompanha a música (testado só com um servidor simulado) |
+| 📺 **Holyrics** | A letra acompanha a música (testado com o Holyrics 2.28.1) |
 
 ## Instalar
 

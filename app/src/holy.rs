@@ -116,29 +116,47 @@ pub fn slide_em(l: &Letra, q: i64) -> Option<usize> {
     l.marcas.iter().filter(|m| m.ini <= q).max_by_key(|m| m.ini).map(|m| m.slide)
 }
 
+/// Quantos slides a apresentação tem antes do primeiro da letra (o do título, por exemplo).
+/// O tema pode mudar o texto (tudo em maiúsculas), então só letras e números contam.
+fn quantos_antes(tela: &[String], l: &Letra) -> usize {
+    let limpa = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let tela: Vec<String> = tela.iter().map(|s| limpa(s)).collect();
+    let letra: Vec<String> = l.slides.iter().map(|s| limpa(&s.texto)).collect();
+    let iguais = |a: usize| letra.iter().zip(&tela[a..]).filter(|(x, y)| !x.is_empty() && x == y).count();
+    let (mut melhor, mut n) = (0, 0);
+    for a in 0..tela.len().min(4) {
+        if iguais(a) > n {
+            (melhor, n) = (a, iguais(a));
+        }
+    }
+    let titulo = limpa(&l.titulo);
+    if n == 0 && !titulo.is_empty() && tela.first().is_some_and(|t| t.starts_with(&titulo)) { 1 } else { melhor }
+}
+
 /// Põe a música na tela e devolve quantos slides vêm antes do primeiro (capa, por exemplo).
 fn mostra(c: &Config, l: &Letra, i: usize) -> R<usize> {
-    let atual = chama(c, "GetCurrentPresentation", json!({"include_slides": true}))?;
+    let ve = || chama(c, "GetCurrentPresentation", json!({"include_slides": true}));
     let nossa = |v: &Value| v["type"] == "song" && (texto_de(&v["song_id"]) == l.id || texto_de(&v["id"]) == l.id);
-    let v = if nossa(&atual) {
-        atual
-    } else {
+    let mut v = ve()?;
+    // a primeira apresentação demora a abrir, e até lá o Holyrics recusa a troca de slide
+    let limite = Instant::now() + Duration::from_secs(4);
+    if !nossa(&v) {
         chama(c, "ShowSong", json!({"id": l.id, "initial_index": i}))?;
-        let mut v = Value::Null;
-        for _ in 0..10 {
-            std::thread::sleep(Duration::from_millis(60));
-            v = chama(c, "GetCurrentPresentation", json!({"include_slides": true}))?;
-            if nossa(&v) {
-                break;
-            }
+    }
+    loop {
+        let r = if nossa(&v) {
+            let tela: Vec<String> = v["slides"].as_array().map(|s| s.iter().map(|x| texto_de(&x["text"])).collect()).unwrap_or_default();
+            let antes = quantos_antes(&tela, l);
+            chama(c, "ActionGoToIndex", json!({"index": i + antes})).map(|_| antes)
+        } else {
+            Err("O Holyrics não abriu a letra".into())
+        };
+        if r.is_ok() || Instant::now() > limite {
+            return r;
         }
-        v
-    };
-    let limpa = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let quer = limpa(&l.slides[0].texto);
-    let antes = v["slides"].as_array().and_then(|s| s.iter().position(|x| limpa(x["text"].as_str().unwrap_or("")) == quer)).unwrap_or(0);
-    chama(c, "ActionGoToIndex", json!({"index": i + antes}))?;
-    Ok(antes)
+        std::thread::sleep(Duration::from_millis(60));
+        v = ve().unwrap_or(Value::Null);
+    }
 }
 
 pub fn segue(h: Arc<Holy>, p: Arc<Painel>) {
@@ -196,5 +214,36 @@ mod teste {
         let m = |ini, slide| crate::biblioteca::Marca { ini, slide };
         let l = Letra { marcas: vec![m(100, 0), m(300, 2), m(200, 1)], ..Default::default() };
         assert_eq!([50, 100, 250, 900].map(|q| slide_em(&l, q)), [None, Some(0), Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn desconta_o_slide_do_titulo() {
+        let sl = |t: &str| Slide { texto: t.into(), parte: String::new() };
+        let l = Letra { titulo: "Canção Exemplo".into(), slides: vec![sl("primeira linha é\nassim"), sl("segunda"), sl("segunda")], ..Default::default() };
+        let q = |t: &[&str]| quantos_antes(&t.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &l);
+        assert_eq!(q(&["Canção Exemplo\nAutor", "PRIMEIRA LINHA É\nASSIM", "SEGUNDA", "SEGUNDA", ""]), 1);
+        assert_eq!(q(&["primeira linha é assim", "segunda", "segunda"]), 0);
+        assert_eq!(q(&["CANÇÃO EXEMPLO", "outra coisa"]), 1);
+        assert_eq!(q(&[]), 0);
+    }
+
+    /// Com o Holyrics aberto e nada na tela dele:
+    /// HOLY_JSON=<Documentos/Multitrack/holyrics.json> HOLY_LETRA=<nome> cargo test ao_vivo -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn ao_vivo() {
+        let c: Config = serde_json::from_slice(&std::fs::read(std::env::var("HOLY_JSON").unwrap()).unwrap()).unwrap();
+        let id = texto_de(&procura(&c, &std::env::var("HOLY_LETRA").unwrap()).unwrap()[0]["id"]);
+        let l = letra(&c, &id).unwrap();
+        println!("antes: {}", chama(&c, "GetCurrentPresentation", json!({})).unwrap()["name"]);
+        for i in [2, 4, 0] {
+            let t = Instant::now();
+            let a = mostra(&c, &l, i).unwrap();
+            println!("slide {} em {} ms, {a} antes", i + 1, t.elapsed().as_millis());
+            std::thread::sleep(Duration::from_millis(400));
+            let v = chama(&c, "GetCurrentPresentation", json!({"include_slides": true})).unwrap();
+            let n = v["slide_number"].as_u64().unwrap() as usize;
+            assert_eq!(texto_de(&v["slides"][n - 1]["text"]).to_lowercase(), l.slides[i].texto.to_lowercase());
+        }
     }
 }
