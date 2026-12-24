@@ -89,6 +89,7 @@ impl App {
         *self.ctl.musica.lock().unwrap() = Some(m.clone());
         self.manda(Cmd::Carrega(m, manter))?;
         *self.holy.letra.lock().unwrap() = f.letra.clone();
+        *self.holy.aberta.lock().unwrap() = f.id.clone();
         *self.previa.lock().unwrap() = Some(f.clone());
         Ok(())
     }
@@ -170,7 +171,7 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
-        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on()
+        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "f9": a.holy.f9.load(Relaxed), "rede": a.rede.on()
     })
 }
 
@@ -685,6 +686,14 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             *a.holy.cfg.lock().unwrap() = c;
             Ok(holy_info(a))
         }
+        // tela sem letra, como a tecla F9 do Holyrics
+        "f9" => Ok(json!(holy::troca_f9(&a.holy)?)),
+        // nome da música no data show; sem texto, desiste
+        "titulo" => {
+            let texto: String = le::<String>(&v, "texto")?.trim().chars().take(120).collect();
+            *a.holy.titulo.lock().unwrap() = Some(holy::Titulo { texto, musica: le(&v, "id")?, segundos: v["segundos"].as_u64().unwrap_or(0).min(600) });
+            Ok(Value::Null)
+        }
         "holy_procura" => {
             let c = a.holy.cfg.lock().unwrap().clone();
             holy::procura(&c, &le::<String>(&v, "texto")?)
@@ -751,6 +760,7 @@ fn main() {
                 *a.holy.cfg.lock().unwrap() = c;
             }
             holy::segue(a.holy.clone(), painel.clone());
+            holy::vigia_f9(a.holy.clone());
             let rede = a.le("rede.json");
             *a.rede.pin.lock().unwrap() = rede["pin"].as_str().unwrap_or("").to_string();
             aplica(&a, &a.le("ajustes.json"));
