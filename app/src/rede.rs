@@ -18,10 +18,11 @@ pub struct Rede {
     ligada: Mutex<Option<Arc<AtomicBool>>>,
 }
 
-const TELA: [(&str, &str, &str); 3] = [
-    ("/", "text/html; charset=utf-8", include_str!("../ui/index.html")),
-    ("/estilo.css", "text/css; charset=utf-8", include_str!("../ui/estilo.css")),
-    ("/tela.js", "text/javascript; charset=utf-8", include_str!("../ui/tela.js")),
+const TELA: [(&str, &str, &[u8]); 4] = [
+    ("/", "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
+    ("/estilo.css", "text/css; charset=utf-8", include_bytes!("../ui/estilo.css")),
+    ("/tela.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tela.js")),
+    ("/icone.png", "image/png", include_bytes!("../icons/icon.png")),
 ];
 
 /// Seis números sorteados pelo sistema.

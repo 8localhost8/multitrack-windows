@@ -57,8 +57,12 @@ fn banco_de(f: Ficha, a: Arc<Vec<Faixa>>) -> Banco {
     let num = crate::vozes::numeros(&nomes);
     let p = Arc::new(Painel::default());
     p.saida.store(1, Relaxed);
+    let p2 = p.clone();
     let m = Motor::novo(p, v, num, rx, lt);
-    let mus = f.monta(a, &nomes, justas(&f));
+    let mut mus = f.monta(a, &nomes, justas(&f));
+    // aqui a voz do app é que está em teste: fala em todas as partes e a guia da música não conta
+    p2.fala.store(1, Relaxed);
+    mus.tem_guia = false;
     tx.push(Cmd::Carrega(Arc::new(mus), false)).ok();
     let mut b = Banco { m, tx, _lx: lx, som: vec![], direita: vec![] };
     b.m.painel.calado[1].store(true, Relaxed); // guia sintetizada da música de teste
@@ -111,7 +115,7 @@ fn importa_e_acha_andamento() {
     let (f, a) = ficha();
     assert_eq!((f.bpm, f.tempos, f.faixas.len()), (120.0, 4, 14));
     assert!(f.inicio.abs() < 100.0, "inicio {}", f.inicio);
-    assert!(f.faixas[0].fones && f.faixas[1].fones && f.faixas[1].mudo && !f.faixas[2].fones);
+    assert!(f.faixas[0].fones && f.faixas[1].fones && !f.faixas[1].mudo && f.faixas[1].guia == Some(true) && !f.faixas[2].fones);
     assert!(f.faixas.iter().all(|x| x.canais == 1));
     assert!((f.duracao - 180 * 48000).abs() < 480 * 100, "duracao {}", f.duracao);
     assert_eq!(a.len(), 14);
@@ -120,7 +124,7 @@ fn importa_e_acha_andamento() {
 #[test]
 fn saltos_sem_perder_o_tempo() {
     let mut b = banco();
-    b.m.painel.guia.store(false, Relaxed); // só click na esquerda
+    b.m.painel.fala.store(2, Relaxed); // só click na esquerda
     b.manda(Cmd::Toca);
     b.anda(1.3);
     for k in [5, 2, 7, 0, 3, 3, 6, 1, 4] {
@@ -228,7 +232,7 @@ fn sem_estalo_nas_emendas() {
     // com seno contínuo nas faixas, a emenda não pode criar degrau maior que o do próprio som
     let mut b = banco();
     b.m.painel.calado[0].store(true, Relaxed);
-    b.m.painel.guia.store(false, Relaxed);
+    b.m.painel.fala.store(2, Relaxed);
     for c in 2..14 {
         b.m.painel.calado[c].store(c != 10, Relaxed); // só o pad sustentado
     }
@@ -325,7 +329,7 @@ fn contagem_nao_embola() {
 fn click_do_app_no_tempo() {
     let mut b = banco();
     b.m.painel.calado[0].store(true, Relaxed); // sem o click que veio na música
-    b.m.painel.guia.store(false, Relaxed);
+    b.m.painel.fala.store(2, Relaxed);
     b.m.painel.click.store(true, Relaxed);
     b.m.painel.click_conta.store(true, Relaxed);
     b.m.painel.contar.store(1, Relaxed);
@@ -437,4 +441,138 @@ fn multitrack_de_verdade() {
     let a = b.abre(&f).unwrap();
     assert!(a.iter().zip(&f.faixas).all(|(x, y)| x.quadros == y.quadros));
     let _ = (std::mem::drop(a), std::fs::remove_dir_all(raiz));
+}
+
+/// Como fica para a pessoa: `guia` = a multitrack traz a própria voz guia.
+fn banco_saltos(guia: bool) -> Banco {
+    let mut b = banco();
+    let (f, a) = ficha();
+    let mut m = f.monta(a, &vozes().1, justas(&f));
+    assert!(m.tem_guia, "a música de teste tem faixa guia");
+    m.tem_guia = guia;
+    b.m.painel.fala.store(0, Relaxed);
+    b.m.painel.calado[1].store(!guia, Relaxed);
+    b.manda(Cmd::Carrega(Arc::new(m), false));
+    b
+}
+
+#[test]
+fn voz_do_app_so_no_salto() {
+    for guia in [true, false] {
+        let mut b = banco_saltos(guia);
+        b.manda(Cmd::Toca);
+        b.anda(0.5);
+        let t0 = b.m.seg_t;
+        b.anda(9.0); // passa da Intro para o Verso 1 sozinha
+        assert_eq!(b.m.k, 1);
+        assert!(b.m.diario.is_empty(), "falou sem salto: {:?}", b.falas(t0));
+        b.manda(Cmd::Pula(5));
+        b.anda(4.0);
+        assert_eq!(b.m.k, 5);
+        let n: Vec<_> = b.falas(t0).into_iter().map(|x| x.0).collect();
+        assert_eq!(n, ["ponte", "tres", "quatro"]);
+        // repetir a parte também é salto
+        b.m.diario.clear();
+        b.m.painel.repetir.store(true, Relaxed);
+        b.anda(33.0);
+        assert_eq!((b.m.k, b.falas(t0)[0].0.as_str()), (5, "ponte"));
+        // e dá para desligar
+        b.m.painel.repetir.store(false, Relaxed);
+        b.m.painel.fala.store(2, Relaxed);
+        b.m.diario.clear();
+        b.manda(Cmd::Pula(2));
+        b.anda(4.5);
+        assert!(b.m.k == 2 && b.m.diario.is_empty());
+    }
+}
+
+#[test]
+fn contagem_nao_fala_por_cima_da_guia_da_faixa() {
+    for (guia, falas) in [(true, 0), (false, 4)] {
+        let mut b = banco_saltos(guia);
+        b.m.painel.contar.store(1, Relaxed);
+        b.manda(Cmd::Toca);
+        b.anda(0.1);
+        assert_eq!(b.m.diario.len(), falas);
+    }
+}
+
+#[test]
+fn guia_da_faixa_quieta_durante_o_aviso() {
+    // só a guia da faixa soando: some do aviso até a troca e volta depois
+    let mut b = banco_saltos(true);
+    b.m.painel.calado[0].store(true, Relaxed);
+    b.m.painel.calado[GUIA].store(true, Relaxed);
+    b.manda(Cmd::Vai(6 * 96000 - 24000));
+    b.anda(0.1);
+    b.manda(Cmd::Toca);
+    b.anda(0.2);
+    b.manda(Cmd::Pula(5));
+    b.anda(3.0);
+    let (de, ate) = b.m.abafa;
+    assert!(ate - de > 48000 && b.m.k == 5, "{de} {ate}");
+    let base = b.m.t - b.som.len() as i64;
+    let trecho = |a: i64, z: i64| b.som[(a - base) as usize..(z - base) as usize].iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(trecho(de + 1000, ate - 10) < 1e-6);
+}
+
+#[test]
+fn musica_do_zero_recebe_e_perde_faixas() {
+    let raiz = std::env::temp_dir().join(format!("multitrack-zero-{}", std::process::id()));
+    let b = Biblioteca::nova(raiz.clone()).unwrap();
+    assert!(b.cria(" ", "", 100.0, 4, 4, 8).is_err() && b.cria("x", "", 5.0, 4, 4, 8).is_err());
+    let f = b.cria("Nova", "G", 120.0, 4, 4, 100).unwrap();
+    assert_eq!(b.cria("Nova", "", 90.0, 3, 4, 8).unwrap().id, "Nova 2");
+    assert_eq!((f.duracao, f.faixas.len()), (100 * 96000, 0));
+    // vazia já toca: contagem e click do app
+    let a = b.abre(&f).unwrap();
+    let mut z = banco_de(f.clone(), a);
+    z.m.painel.click.store(true, Relaxed);
+    z.manda(Cmd::Toca);
+    z.anda(2.0);
+    assert!(z.m.tocando && ataques(&z.som, 0.05).len() >= 4);
+    // entram duas faixas, e a música continua com o tamanho escolhido
+    let mut arqs = crate::biblioteca::audios(&dir("../teste-rivais/musica-teste"));
+    arqs.truncate(4);
+    let mut f = b.ficha("Nova").unwrap();
+    b.soma(&mut f, &arqs, &|_| {}).unwrap();
+    b.prepara_tom(&f, &|_| {}).unwrap();
+    b.salva(&f).unwrap();
+    assert_eq!((f.faixas.len(), f.duracao), (4, 100 * 96000));
+    assert_eq!(b.abre(&f).unwrap().len(), 4);
+    assert!(f.picos.iter().any(|v| *v > 100));
+    // mais lenta: o tamanho acompanha, não encolhe para o das faixas
+    let mut g = f.clone();
+    g.acelera(100.0).unwrap();
+    assert!((g.duracao - 100 * 4 * 28800).abs() < 100); // a velocidade é arredondada
+    // sai uma, e o arquivo dela some; a próxima não toma o lugar de ninguém
+    let fora = f.faixas[1].arq.clone();
+    b.tira(&mut f, &fora).unwrap();
+    b.prepara_tom(&f, &|_| {}).unwrap();
+    assert!(!raiz.join("musicas/Nova").join(&fora).exists());
+    b.soma(&mut f, &arqs[..1], &|_| {}).unwrap();
+    let mut n: Vec<_> = f.faixas.iter().map(|x| x.arq.clone()).collect();
+    n.sort();
+    n.dedup();
+    assert_eq!(n.len(), 4);
+    b.abre(&f).unwrap();
+    let _ = std::fs::remove_dir_all(raiz);
+}
+
+#[test]
+fn guia_antiga_deixa_de_vir_muda() {
+    let raiz = std::env::temp_dir().join(format!("multitrack-antiga-{}", std::process::id()));
+    let b = Biblioteca::nova(raiz.clone()).unwrap();
+    let mut f = b.cria("Velha", "", 120.0, 4, 4, 8).unwrap();
+    let mut x = ficha().0.faixas[0].clone();
+    (x.nome, x.fones, x.mudo, x.guia) = ("Guia da faixa".into(), true, true, None);
+    f.faixas.push(x);
+    b.salva(&f).unwrap();
+    let mut g = b.ficha("Velha").unwrap();
+    assert_eq!((g.faixas[0].nome.as_str(), g.faixas[0].mudo, g.faixas[0].guia), ("Guia", false, Some(true)));
+    // depois disso, calar a guia é escolha da pessoa e fica
+    g.faixas[0].mudo = true;
+    b.salva(&g).unwrap();
+    assert!(b.ficha("Velha").unwrap().faixas[0].mudo);
+    let _ = std::fs::remove_dir_all(raiz);
 }

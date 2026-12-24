@@ -19,6 +19,8 @@ pub struct Faixa {
     pub canais: usize,
     pub quadros: i64,
     pub fones: bool,
+    /// voz guia que já veio gravada na multitrack
+    pub guia: bool,
 }
 
 impl Faixa {
@@ -56,6 +58,8 @@ pub struct Musica {
     pub guias: Vec<(i64, usize)>,
     /// as mesmas vozes do motor, encurtadas para caber no andamento desta música
     pub vozes: Arc<Vec<Vec<f32>>>,
+    /// a multitrack já traz a guia dela: a voz do app só entra quando a música salta
+    pub tem_guia: bool,
 }
 
 impl Musica {
@@ -152,7 +156,8 @@ pub struct Painel {
     /// 1 = só os tempos, 2 = com o "e" no meio
     pub click_sub: AtomicU32,
     pub click_forte: AtomicBool,
-    pub guia: AtomicBool,
+    /// quando o app fala o nome das partes: 0 = só nos saltos, 1 = em todas, 2 = nunca
+    pub fala: AtomicU32,
     /// 0 = tudo junto, 1 = fones na esquerda e banda na direita, 2 = fones em 3/4 e banda em 1/2
     pub saida: AtomicU32,
     pub mudo: AtomicBool,
@@ -190,7 +195,7 @@ impl Default for Painel {
             click_som: AtomicU32::new(0),
             click_sub: AtomicU32::new(1),
             click_forte: AtomicBool::new(true),
-            guia: AtomicBool::new(true),
+            fala: AtomicU32::new(0),
             saida: AtomicU32::new(0),
             mudo: AtomicBool::new(false),
             tocando: AtomicBool::new(false),
@@ -273,6 +278,8 @@ pub struct Motor {
     falas: [Option<Fala>; 24],
     /// entrada (no arquivo) da última guia já anunciada nesta passagem
     guia_ate: i64,
+    /// de quando até quando a guia da faixa fica quieta para o app avisar o salto
+    abafa: (i64, i64),
     /// contagem em andamento: (instante do tempo 1, batidas)
     contagem: Option<(i64, i64)>,
     clicks: Vec<[Vec<f32>; 3]>,
@@ -328,6 +335,7 @@ impl Motor {
             corrigiu: false,
             falas: [None; 24],
             guia_ate: i64::MIN,
+            abafa: (i64::MAX, 0),
             contagem: None,
             clicks: gera_clicks(),
             ganhos: [0.0; MAX_CANAIS],
@@ -355,6 +363,7 @@ impl Motor {
 
     fn cala(&mut self) {
         let t = self.t;
+        self.abafa = if self.abafa.0 < t { (self.abafa.0, self.abafa.1.min(t)) } else { (i64::MAX, 0) };
         for f in self.falas.iter_mut() {
             if let Some(x) = f {
                 if !x.solta {
@@ -412,7 +421,10 @@ impl Motor {
                 } else {
                     tempo
                 };
-                self.fala(self.numeros[voz as usize], quando, false);
+                // a guia da faixa já conta
+                if !m.tem_guia {
+                    self.fala(self.numeros[voz as usize], quando, false);
+                }
             }
             if let Some(v) = guia {
                 self.fala(v, alvo - m.antes(None, guia, true).1, false);
@@ -479,12 +491,22 @@ impl Motor {
         self.troca = None;
     }
 
-    fn vozes_de(&self, m: &Musica, k: usize) -> (Option<usize>, Option<usize>) {
+    /// O app fala o nome da parte? `pedido` = alguém tocou nela; `contigua` = é a que viria de qualquer jeito.
+    fn diz_nome(&self, m: &Musica, pedido: bool, contigua: bool) -> bool {
+        let salto = !contigua || (pedido && !m.tem_guia);
+        match self.painel.fala.load(Relaxed) {
+            0 => salto,
+            1 => salto || !m.tem_guia,
+            _ => false,
+        }
+    }
+
+    fn vozes_de(&self, m: &Musica, k: usize, diz: bool) -> (Option<usize>, Option<usize>) {
         if m.batida <= 0.0 {
             return (None, None);
         }
         let i = &m.itens[k];
-        let nome = if self.painel.guia.load(Relaxed) { i.voz } else { None };
+        let nome = if diz { i.voz } else { None };
         let guia = if self.painel.guias.load(Relaxed) { m.guia_em(i.ini) } else { None };
         (nome, guia)
     }
@@ -494,9 +516,9 @@ impl Motor {
     }
 
     /// Fala o que entra no instante `t`. `minimo` é o mais cedo que pode começar.
-    fn anuncia(&mut self, m: &Musica, mut nome: Option<usize>, guia: Option<usize>, t: i64, minimo: i64) {
+    fn anuncia(&mut self, m: &Musica, mut nome: Option<usize>, guia: Option<usize>, t: i64, minimo: i64) -> Option<i64> {
         if nome.is_none() && guia.is_none() {
-            return;
+            return None;
         }
         let dur = |v: usize| m.vozes[v].len() as i64;
         let mut numeros = self.numera(m);
@@ -516,7 +538,7 @@ impl Motor {
         let (ta, tb) = (cedo(t - a), cedo(t - b));
         let comeca = if nome.is_some() { ta } else { tb };
         if (t - comeca) as f64 <= m.batida * 0.8 {
-            return;
+            return None;
         }
         // nada do aviso anterior passa por cima deste
         for f in self.falas.iter_mut() {
@@ -548,10 +570,11 @@ impl Motor {
                 }
             }
         }
+        Some(comeca)
     }
 
     /// Combina a troca de parte para o instante `t`, com a guia começando em `aviso`.
-    fn marca(&mut self, m: &Musica, k: Option<usize>, t: i64, aviso: i64) {
+    fn marca(&mut self, m: &Musica, k: Option<usize>, t: i64, aviso: i64, pedido: bool) {
         let agora_q = self.seg_q + t - self.seg_t;
         let contigua = matches!(k, Some(k) if (m.itens[k].ini - agora_q).abs() <= 2);
         if !contigua {
@@ -564,8 +587,12 @@ impl Motor {
             }
         }
         if let Some(k) = k {
-            let (nome, guia) = self.vozes_de(m, k);
-            self.anuncia(m, nome, guia, t, aviso);
+            let (nome, guia) = self.vozes_de(m, k, self.diz_nome(m, pedido, contigua));
+            let comeca = self.anuncia(m, nome, guia, t, aviso);
+            // no salto, a guia da faixa ainda fala da parte antiga: fica quieta até a troca
+            if let (Some(c), false) = (comeca, contigua) {
+                self.abafa = (c, t);
+            }
         }
         self.troca = Some(Troca { t, k, contigua });
     }
@@ -623,8 +650,8 @@ impl Motor {
             }
         }
         // fala comprida começa um pouco antes do compasso
-        let adianta = |s: &Self, k: usize| {
-            let (a, b) = s.vozes_de(&m, k);
+        let adianta = |s: &Self, k: usize, alvo: i64, pedido: bool| {
+            let (a, b) = s.vozes_de(&m, k, s.diz_nome(&m, pedido, (m.itens[k].ini - alvo).abs() <= 2));
             (m.antes(a, b, s.numera(&m)).0 - comp).max(0)
         };
 
@@ -641,21 +668,21 @@ impl Motor {
                     aviso = ja(q);
                 }
             }
-            if aviso - q < folga + adianta(self, k) || (self.corrigiu && !fim_da_parte) {
+            if aviso - q < folga + adianta(self, k, alvo, true) || (self.corrigiu && !fim_da_parte) {
                 self.corrigiu = false;
-                self.marca(&m, Some(k), para_t(alvo), para_t(aviso.min(alvo)));
+                self.marca(&m, Some(k), para_t(alvo), para_t(aviso.min(alvo)), true);
             }
             return;
         }
         let n = if self.painel.repetir.load(Relaxed) { self.k } else { self.k + 1 };
         let n = if n < m.itens.len() { Some(n) } else { None };
-        if fim - comp - q < folga + n.map_or(0, |k| adianta(self, k)) {
+        if fim - comp - q < folga + n.map_or(0, |k| adianta(self, k, fim, false)) {
             let mut aviso = fim - comp;
             if aviso < q + 1000 && self.corrigiu {
                 aviso = ja(q);
             }
             self.corrigiu = false;
-            self.marca(&m, n, para_t(fim), para_t(aviso.min(fim)));
+            self.marca(&m, n, para_t(fim), para_t(aviso.min(fim)), false);
         }
     }
 
@@ -803,6 +830,7 @@ impl Motor {
                 if g0 < 1e-5 && g1 < 1e-5 {
                     continue;
                 }
+                let abafa = if fx.guia { self.abafa } else { (i64::MAX, 0) };
                 let bus = if fx.fones { &mut fones } else { &mut banda };
                 for cab in self.cabecas.iter().flatten() {
                     for i in 0..n {
@@ -810,7 +838,10 @@ impl Motor {
                         let e = cab.ganho(t);
                         if e > 0.0 {
                             let (a, b) = fx.ler(cab.q(t));
-                            let g = e * (g0 + (g1 - g0) * i as f32 / n as f32);
+                            let mut g = e * (g0 + (g1 - g0) * i as f32 / n as f32);
+                            if t > abafa.0 {
+                                g *= if t < abafa.1 { (1.0 - (t - abafa.0) as f32 / 960.0).max(0.0) } else { ((t - abafa.1) as f32 / 480.0).min(1.0) };
+                            }
                             let (x, y) = vai_para(a * g, b * g, lados[c]);
                             bus[i][0] += x;
                             bus[i][1] += y;

@@ -57,10 +57,12 @@ pub fn vigia(motor: Motor, painel: Arc<Painel>, ctl: Arc<Controle>, mut lixo: rt
     let c2 = ctl.clone();
     std::thread::spawn(move || {
         // não deixa o Windows dormir nem apagar a tela no meio do culto
+        #[cfg(windows)]
         unsafe {
             use windows_sys::Win32::System::Power::*;
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         }
+        // no Linux o computador não é mexido: a energia fica com o sistema
         let motor = Arc::new(Mutex::new(motor));
         let host = cpal::default_host();
         let caiu = Arc::new(AtomicBool::new(false));

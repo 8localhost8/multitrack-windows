@@ -41,10 +41,42 @@ struct App {
     progresso: Mutex<String>,
     solos: Mutex<Vec<String>>,
     pad: AtomicI64,
-    /// última vez que a janela do programa pediu o estado
-    visto: Mutex<Instant>,
+    niveis: Arc<Niveis>,
     rede: Arc<rede::Rede>,
     holy: Arc<holy::Holy>,
+}
+
+/// O que os medidores marcaram há pouco, 50 vezes por segundo. Cada tela pede o que ainda não viu,
+/// então uma não apaga o que a outra ia mostrar.
+struct Niveis {
+    ini: Instant,
+    /// (ms, geral, guia, pad, click e depois as faixas)
+    fila: Mutex<VecDeque<(u64, [f32; 4 + GUIA])>>,
+}
+
+impl Niveis {
+    fn agora(&self) -> u64 {
+        self.ini.elapsed().as_millis() as u64
+    }
+    fn anota(&self, p: &Painel) {
+        let le = |a: &std::sync::atomic::AtomicU32| f32::from_bits(a.swap(0, Relaxed));
+        let mut q = [0f32; 4 + GUIA];
+        (q[0], q[1], q[2], q[3]) = (le(&p.pico_mestre), le(&p.pico[GUIA]), le(&p.pico[PAD]), le(&p.pico[CLICK]));
+        for (a, b) in q[4..].iter_mut().zip(&p.pico) {
+            *a = le(b);
+        }
+        let mut g = self.fila.lock().unwrap();
+        g.push_back((self.agora(), q));
+        if g.len() > 60 {
+            g.pop_front();
+        }
+    }
+    /// Quadros depois de `ate`, em milésimos, com `n` faixas.
+    fn desde(&self, ate: u64, n: usize) -> Vec<Vec<u64>> {
+        let ate = if ate > self.agora() { 0 } else { ate }; // a tela é de antes de o programa reabrir
+        let g = self.fila.lock().unwrap();
+        g.iter().filter(|x| x.0 > ate).map(|x| std::iter::once(x.0).chain(x.1[..4 + n.min(GUIA)].iter().map(|v| (v * 1000.0) as u64)).collect()).collect()
+    }
 }
 
 impl App {
@@ -116,10 +148,10 @@ impl App {
 }
 
 fn resumo(f: &Ficha) -> Value {
-    json!({"id": f.id, "nome": f.nome, "tom": f.tom, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len()})
+    json!({"id": f.id, "nome": f.nome, "tom": f.tom, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len(), "faixas": f.faixas.len()})
 }
 
-fn estado(a: &App, desde: u64, eu: &str) -> Value {
+fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
     if let Some(x) = a.editor.lock().unwrap().as_mut().filter(|x| x.0 == eu) {
         x.1 = Instant::now();
     }
@@ -132,24 +164,14 @@ fn estado(a: &App, desde: u64, eu: &str) -> Value {
         let perdeu = g.1.front().is_some_and(|x| x.0 > desde + 1);
         (g.0, perdeu || g.1.iter().any(|x| x.0 > desde && x.1 != eu))
     };
-    let pico = |c: usize| f32::from_bits(p.pico[c].load(Relaxed));
-    let v = json!({
-        "pos": p.pos.load(Relaxed), "tocando": p.tocando.load(Relaxed), "atual": p.atual.load(Relaxed), "fila": p.fila.load(Relaxed),
-        "sumindo": p.sumindo.load(Relaxed), "picos": (0..n).map(pico).collect::<Vec<_>>(), "guia": pico(GUIA), "pad": pico(PAD), "click": pico(CLICK),
-        "mestre": f32::from_bits(p.pico_mestre.load(Relaxed)), "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
+    json!({
+        "ms": a.niveis.agora(), "niveis": a.niveis.desde(ate, n), "contando": p.contando.load(Relaxed), "pos": p.pos.load(Relaxed), "tocando": p.tocando.load(Relaxed), "atual": p.atual.load(Relaxed), "fila": p.fila.load(Relaxed),
+        "sumindo": p.sumindo.load(Relaxed), 
+        "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
         "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on()
-    });
-    // quem zera os medidores é a tela do programa; minimizada, qualquer outra
-    let mut visto = a.visto.lock().unwrap();
-    if eu == LOCAL {
-        *visto = Instant::now();
-    }
-    if eu == LOCAL || visto.elapsed() > Duration::from_millis(500) {
-        p.pico.iter().chain([&p.pico_mestre]).for_each(|x| x.store(0, Relaxed));
-    }
-    v
+    })
 }
 
 const LOCAL: &str = "pc";
@@ -167,7 +189,8 @@ fn aplica(a: &App, v: &Value) {
     p.click_som.store(u("clickSom", 0), Relaxed);
     p.click_sub.store(u("clickSub", 1), Relaxed);
     p.click_forte.store(b("clickForte", true), Relaxed);
-    p.guia.store(b("guia", true), Relaxed);
+    // até a 0.5 só havia ligado (em todas as partes) ou desligado
+    p.fala.store(u("fala", if v["guia"] == false { 2 } else { 0 }), Relaxed);
     p.saida.store(v["saida"].as_u64().unwrap_or(0) as u32, Relaxed);
     *a.ctl.quer.lock().unwrap() = v["aparelho"].as_str().unwrap_or("").to_string();
 }
@@ -234,8 +257,10 @@ fn refaz(app: &AppHandle, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) 
     let mut g = a.aberta.lock().unwrap();
     let (f, faixas) = g.as_mut().filter(|x| x.0.id == id).ok_or(TROCOU)?;
     // volumes mexidos enquanto as faixas eram preparadas
-    for (x, y) in n.faixas.iter_mut().zip(&f.faixas) {
-        (x.vol, x.mudo, x.lado) = (y.vol, y.mudo, y.lado);
+    for x in n.faixas.iter_mut() {
+        if let Some(y) = f.faixas.iter().find(|y| y.arq == x.arq) {
+            (x.vol, x.mudo, x.lado) = (y.vol, y.mudo, y.lado);
+        }
     }
     let novas = a.bib.abre(&n)?;
     a.bib.salva(&n)?;
@@ -243,6 +268,10 @@ fn refaz(app: &AppHandle, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) 
     a.carrega(&n, faixas.clone(), manter)?;
     *f = n;
     Ok(a.vista(f))
+}
+
+fn parada(a: &App) -> R<()> {
+    if a.painel.tocando.load(Relaxed) { Err("Pare a música antes de mexer nas faixas".into()) } else { Ok(()) }
 }
 
 fn abre(app: &AppHandle, id: &str) -> R<Value> {
@@ -376,13 +405,13 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let a = &*app.state::<App>();
     let local = eu == LOCAL;
-    if !local && matches!(cmd, "importa" | "fecha" | "rede" | "holy" | "pacote") {
+    if !local && matches!(cmd, "importa" | "soma" | "fecha" | "rede" | "holy" | "pacote") {
         return Err("Isso só dá para fazer no computador".into());
     }
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "cria" | "soma" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
     let r = match cmd {
-        "estado" => Ok(estado(a, v["desde"].as_u64().unwrap_or(0), eu)),
+        "estado" => Ok(estado(a, v["desde"].as_u64().unwrap_or(0), v["ate"].as_u64().unwrap_or(0), eu)),
         "inicio" => {
             let rev = a.mudancas.lock().unwrap().0;
             let todas = a.bib.todas();
@@ -405,6 +434,24 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             grava(&a.arq("ajustes.json"), &serde_json::to_vec(&v["v"]).unwrap()).map(|_| Value::Null)
         }
         "importa" => importa(a, le(&v, "caminhos")?),
+        // música vazia: só o andamento e o tamanho; as faixas entram depois
+        "cria" => {
+            let (nome, tom): (String, String) = (le(&v, "nome")?, le(&v, "tom")?);
+            Ok(resumo(&a.bib.cria(&nome, &tom, le(&v, "bpm")?, le(&v, "tempos")?, le(&v, "den")?, le(&v, "compassos")?)?))
+        }
+        "soma" => {
+            a.livre(eu)?;
+            parada(a)?;
+            let c: Vec<String> = le(&v, "caminhos")?;
+            let c: Vec<PathBuf> = c.into_iter().map(PathBuf::from).collect();
+            refaz(app, &le::<String>(&v, "id")?, true, |f| a.bib.soma(f, &c, &|m| *a.progresso.lock().unwrap() = m))
+        }
+        "tira_faixa" => {
+            a.livre(eu)?;
+            parada(a)?;
+            let arq: String = le(&v, "arq")?;
+            refaz(app, &le::<String>(&v, "id")?, true, |f| a.bib.tira(f, &arq))
+        }
         "abre" => {
             a.livre(eu)?;
             abre(app, &le::<String>(&v, "id")?)
@@ -637,8 +684,9 @@ fn main() {
             let (tx, rx) = rtrb::RingBuffer::new(256);
             let (lt, lx) = rtrb::RingBuffer::new(256);
             let ctl = Arc::new(som::Controle::default());
+            let niveis = Arc::new(Niveis { ini: Instant::now(), fila: Default::default() });
             let motor = Motor::novo(painel.clone(), jogo.sons.clone(), vozes::numeros(&jogo.nomes), rx, lt);
-            let a = App { bib, painel: painel.clone(), tx: Mutex::new(tx), ctl: ctl.clone(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Mutex::new(Default::default()), importando: Mutex::new(()), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), visto: Mutex::new(Instant::now()), rede: Default::default(), holy: Default::default() };
+            let a = App { bib, painel: painel.clone(), tx: Mutex::new(tx), ctl: ctl.clone(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Mutex::new(Default::default()), importando: Mutex::new(()), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis: niveis.clone(), rede: Default::default(), holy: Default::default() };
             if let Ok(c) = serde_json::from_value(a.le("holyrics.json")) {
                 *a.holy.cfg.lock().unwrap() = c;
             }
@@ -650,6 +698,11 @@ fn main() {
             if rede["ligada"] == true && rede["pin"].as_str().is_some_and(|p| p.len() == 6) {
                 let _ = liga_rede(app.handle());
             }
+            let p = painel.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(20));
+                niveis.anota(&p);
+            });
             som::vigia(motor, painel, ctl, lx);
             Ok(())
         })

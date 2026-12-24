@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Multitrack"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icone.png">
 <title>Multitrack</title>
 <link rel="stylesheet" href="estilo.css">
 </head>
@@ -46,14 +48,21 @@
 <main>
   <section class="mixer" id="mixer" aria-label="Volumes"></section>
   <aside>
-    <section class="cartao setlist"><header><button id="repBotao" aria-haspopup="dialog" title="Trocar de repertório"><h2 id="repNome">Culto</h2><svg viewBox="0 0 24 24" class="traco"><path d="M7 10l5 5 5-5"/></svg></button><button id="edlista" aria-pressed="false">Organizar</button><button id="mais" class="ciano">+ Música</button></header><ol id="setlist"></ol></section>
+    <section class="cartao setlist"><header><button id="repBotao"><svg viewBox="0 0 24 24" class="traco"><path d="M15 5l-7 7 7 7"/></svg><h2 id="repNome">Repertórios</h2></button><button id="edlista" aria-pressed="false">Organizar</button><button id="mais" class="ciano">+ Música</button></header><ol id="setlist"></ol></section>
     <section class="cartao baixo">
       <div class="abas" role="tablist"><button role="tab" id="abaPad" aria-selected="true">Pad</button><button role="tab" id="abaVoz" aria-selected="false">Avisos com voz</button></div>
       <div id="painelPad" class="pad"><div id="teclas"></div><div class="canal banda" id="padvol"></div></div>
       <div id="painelVoz" class="voz" hidden></div>
     </section>
   </aside>
+  <nav id="atalhos" aria-label="Painéis">
+    <button data-painel="rep" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 6h16M4 11h16M4 16h8M16 14v6l4-3z"/></svg><small>Músicas</small></button>
+    <button data-painel="voz" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 10v4h4l5 4V6L8 10zM16.500 9a4 4 0 010 6M19 6.500a8 8 0 010 11"/></svg><small>Avisos</small></button>
+    <button data-painel="pad" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 5h4v5H4zM10 5h4v5h-4zM16 5h4v5h-4zM4 14h4v5H4zM10 14h4v5h-4zM16 14h4v5h-4z"/></svg><small>Pad</small></button>
+  </nav>
 </main>
+<div id="fundoPainel" hidden></div>
+<div id="vire"><svg viewBox="0 0 24 24" class="traco"><path d="M3 9h18v10H3zM17.500 14h.01M8 5.500A6 6 0 0116 5M16 2v3h-3"/></svg><b>Use o celular deitado</b><button class="ciano" id="cheia">Abrir em tela cheia</button><p id="vireDica"></p></div>
 <div id="solta" hidden>Solte a pasta aqui</div>
 <div id="aviso" role="status"></div>
 <dialog id="dlg"><h2></h2><div class="corpo"></div><button class="ciano" id="dlgok">Pronto</button></dialog>

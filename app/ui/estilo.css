@@ -18,7 +18,7 @@ small{display:block;font-size:11px;font-weight:600}
 #tempo{min-width:124px}
 .master{width:136px;display:flex;gap:4px}
 .barrag{flex:1;position:relative;background:var(--neutro);border-radius:6px;overflow:hidden;cursor:ew-resize;touch-action:none}
-.barrag i{position:absolute;inset:0 auto 0 0;background:var(--verde)}.barrag b{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:#06261c}
+.barrag i{position:absolute;inset:0 auto 0 0;width:var(--v,0);background:var(--verde)}.barrag b{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:#06261c}
 .onda-linha{display:flex;gap:8px;height:148px;flex:none}
 .onda{flex:1;overflow-x:auto;overflow-y:hidden;border-radius:8px;background:var(--trilho);scrollbar-width:thin}
 .dentro{position:relative;height:100%;width:100%}.dentro canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -110,3 +110,33 @@ dialog input[type=password]{width:100%;height:46px;font:inherit;font-size:18px;b
 #setlist li>button:first-child{grid-template-columns:20px 42px 1fr 36px 34px}
 .capa+span{padding-left:10px}.capa{width:42px;height:42px;border-radius:5px;background:var(--trilho) center/cover;display:grid!important;place-items:center;font-weight:700;color:var(--fraco)}
 .passo{display:grid;grid-template-columns:64px 1fr 64px;gap:8px}.passo input{text-align:center;margin:0!important}.passo button{width:100%;font-size:26px;min-height:46px}.passo+.nota{margin:8px 0 14px}
+
+/* celular: deitado, tudo em uma tela só */
+#atalhos,#vire{display:none}
+.cel{height:100dvh;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;gap:6px;padding:max(6px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+.cel .barra{flex-wrap:nowrap;height:46px;gap:5px}.cel .barra button,.cel .barra #ant,.cel .barra #stop,.cel .barra #prox,.cel .barra #play{height:46px;min-width:0;width:auto;flex:1 1 0;padding:0 2px}.cel .barra #play{flex-grow:1.7}
+.cel:not(.editando) .barra .normal{display:contents}.cel .barra .edicao{flex:5 1 0;gap:5px;flex-wrap:nowrap}.cel .barra #tempo{flex-grow:1.6;min-width:0}
+.cel .barra svg{width:20px;height:20px}.cel .barra .verde svg{width:26px;height:26px}.cel small{font-size:10px}.cel .info{font-size:13px;line-height:1.15;white-space:pre-line}
+.cel .onda-linha{height:clamp(76px,27dvh,120px);gap:5px}.cel .onda{scrollbar-width:none}.cel .onda-lado{gap:5px}.cel .onda-lado button{min-height:0}
+.cel #partes button{padding:4px 0 0 3px}.cel #partes button span{font-size:12px;padding:2px 6px}.cel #chips span{font-size:11px;bottom:15px}.cel #agulha{width:24px;margin-left:-12px}.cel #agulha::before{top:auto;bottom:0;width:15px;height:15px;margin-left:-7.500px}
+.cel main{display:grid;flex:1;grid-template-columns:58px minmax(0,1fr) 68px;gap:8px;min-height:0}
+.cel .master{width:auto;height:auto;order:0;flex-direction:row;padding-top:20px;position:relative}.cel .barrag{cursor:ns-resize;overflow:visible}.cel .barrag i{inset:auto 0 0;width:auto;height:var(--v,0);border-radius:6px}.cel .barrag b{inset:-20px 0 auto -9px;height:16px;color:var(--texto)}
+.cel .mixer{display:flex;gap:8px;overflow:auto hidden;padding:0;scrollbar-width:none;overscroll-behavior-x:contain}.cel .mixer::-webkit-scrollbar,.cel .onda::-webkit-scrollbar{display:none}
+.cel .mixer .canal{flex:1 0 60px;max-width:110px;gap:4px}.cel .canal h3{font-size:11px;height:16px;flex:none}.cel .fader{min-height:0}.cel .bloco{touch-action:pan-x}.cel .mixer .lado{display:none}.cel .ms{gap:4px}.cel .ms button{min-height:36px}
+.cel .volta{padding-top:20px}.cel .volta button{padding:4px}
+.cel #atalhos{display:grid;grid-auto-rows:1fr;gap:6px}.cel #atalhos button{padding:0;min-height:0}.cel #atalhos svg{width:22px;height:22px;margin-bottom:2px}
+.cel #fundoPainel{position:fixed;inset:calc(max(6px,env(safe-area-inset-top)) + 49px) 0 0;background:#0006;z-index:6}
+.cel[data-painel] #atalhos{position:relative;z-index:8}
+.cel aside{display:none;order:0}.cel[data-painel] aside{display:flex;position:fixed;z-index:7;top:calc(max(6px,env(safe-area-inset-top)) + 54px);bottom:max(6px,env(safe-area-inset-bottom));right:calc(max(8px,env(safe-area-inset-right)) + 76px);width:min(600px,calc(100vw - 100px))}
+.cel aside .cartao{display:none;background:var(--fundo);border:0;box-shadow:0 8px 40px #0007}.cel[data-painel=rep] .setlist{display:block;overflow:auto;overscroll-behavior:contain}.cel[data-painel=pad] .baixo,.cel[data-painel=voz] .baixo{display:flex;flex:1;min-height:0;padding:10px}
+.cel .setlist header{position:sticky;top:0;background:var(--fundo);z-index:2}.cel .baixo .abas{display:none}.cel .pad,.cel .voz{flex:1;height:auto;min-width:0}.cel .voz button{min-height:46px}.cel #teclas button{font-size:19px}
+.cel.editando main{display:none}.cel.editando .editor{flex:1;min-height:0;overflow:auto;justify-content:flex-start}.cel.editando .onda-linha{height:92px}.cel #slides{max-height:none}.cel .editor button{min-height:40px}
+.cel dialog{width:min(620px,94vw);max-height:calc(100dvh - 12px);padding:12px 16px;overflow:auto}.cel dialog h2{margin-bottom:6px}.cel dialog .corpo{max-height:calc(100dvh - 124px);overscroll-behavior:contain}.cel dialog>button{min-height:42px;margin-top:8px}
+.cel #aviso{bottom:max(10px,env(safe-area-inset-bottom));padding:9px 14px;pointer-events:none}
+@media(orientation:portrait){.cel #vire{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;background:#14181b;color:#fff;font-size:22px}#vire svg{width:88px;height:88px;margin:0;color:var(--verde)}#vire button{min-height:54px;padding:0 26px;font-size:18px;font-weight:700}#vire p{font-size:15px;color:#a9b4ba;max-width:32ch}}
+@media(max-width:720px){.cel .barra small{font-size:9.500px;letter-spacing:-.2px}.cel .info{font-size:12px}}
+/* 0.6: pastas e música vazia */
+#repBotao:disabled{opacity:1}#repBotao:disabled svg{display:none}
+#setlist li>button.pasta{grid-template-columns:42px 1fr;gap:10px}#setlist .pasta svg{width:34px;height:34px;margin:0 auto;fill:var(--fraco)}#setlist .pasta.on svg{fill:var(--cianotx)}
+.semFaixas{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;padding:0 24px;min-width:270px;flex:none}.semFaixas b{font-size:18px}.semFaixas span{color:var(--fraco)}.semFaixas button{min-height:44px;padding:0 22px;font-weight:600}
+.volta button+button{margin-top:8px}

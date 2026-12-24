@@ -30,6 +30,9 @@ pub struct FaixaInfo {
     /// -1 = só na esquerda, 0 = meio, 1 = só na direita
     #[serde(default)]
     pub lado: f32,
+    /// voz guia que veio na multitrack; sem valor = ficha de antes da 0.6
+    #[serde(default)]
+    pub guia: Option<bool>,
 }
 
 impl FaixaInfo {
@@ -183,13 +186,17 @@ impl Ficha {
         if !(0.6..=1.5).contains(&v) {
             return Err("Dá para ir de 40% mais lento até 50% mais rápido".into());
         }
-        let r = self.veloc / v;
+        let antes = self.veloc;
+        let r = antes / v;
         let g = |q: &mut i64| *q = (*q as f64 * r).round() as i64;
         self.partes.iter_mut().for_each(|x| g(&mut x.ini));
         self.guias.iter_mut().for_each(|x| g(&mut x.ini));
         self.letra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
         (self.inicio, self.bpm, self.veloc) = (self.inicio * r, bpm, v);
-        self.duracao = crate::tom::tamanho(self.faixas.iter().map(|f| f.quadros).max().unwrap_or(0), v);
+        // música feita do zero pode ser mais comprida que as faixas
+        let q = self.faixas.iter().map(|f| f.quadros).max().unwrap_or(0);
+        let d = (self.duracao as f64 * antes).round() as i64;
+        self.duracao = crate::tom::tamanho(if d > q + 4800 { d } else { q }, v);
         Ok(())
     }
     /// Desenho da onda na velocidade atual.
@@ -230,6 +237,7 @@ impl Ficha {
             inicio: self.comeco(),
             guias,
             vozes,
+            tem_guia: self.faixas.iter().any(|x| x.guia == Some(true)),
         }
     }
 }
@@ -264,6 +272,17 @@ impl Biblioteca {
         let b = std::fs::read(self.pasta(id)?.join("musica.json")).map_err(e)?;
         let mut f: Ficha = serde_json::from_slice(&b).map_err(e)?;
         f.id = id.into();
+        // antes da 0.6 a guia da faixa vinha muda, porque quem falava era o app
+        for x in f.faixas.iter_mut().filter(|x| x.guia.is_none()) {
+            let g = x.fones && e_guia(&x.nome);
+            x.guia = Some(g);
+            if g {
+                x.mudo = false;
+                if x.nome == "Guia da faixa" {
+                    x.nome = "Guia".into();
+                }
+            }
+        }
         Ok(f)
     }
     pub fn todas(&self) -> Vec<Ficha> {
@@ -305,7 +324,8 @@ impl Biblioteca {
         let usa: Vec<String> = f.faixas.iter().map(|x| x.arq_em(f.semis, f.veloc)).collect();
         for x in std::fs::read_dir(&p).map_err(e)?.flatten() {
             let n = x.file_name().to_string_lossy().to_string();
-            if n.contains(TOM) && !usa.contains(&n) {
+            let solta = n.ends_with(".pcm") && !n.contains(TOM) && !f.faixas.iter().any(|x| x.arq == n); // faixa tirada
+            if solta || (n.contains(TOM) && !usa.contains(&n)) {
                 let _ = std::fs::remove_file(x.path()); // se ainda está tocando, sai na próxima vez
             }
         }
@@ -348,15 +368,7 @@ impl Biblioteca {
             return Err(format!("Essa pasta tem {} faixas. O limite é {}.", arqs.len(), crate::motor::GUIA));
         }
         let pistas = crate::projeto::da_pasta(pasta);
-        let nome = pistas.nome.clone();
-        let base: String = nome.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
-        let base = base.trim().to_string();
-        let mut id = base.clone();
-        let mut n = 2;
-        while self.pasta(&id)?.exists() && !so_resto(&self.pasta(&id)?) {
-            id = format!("{base} {n}");
-            n += 1;
-        }
+        let id = self.id_livre(&pistas.nome)?;
         // converte numa pasta provisória e só no fim dá o nome certo: fechar no meio não deixa resto
         let destino = self.raiz.join("musicas").join(format!("{PROVISORIA}{id}"));
         std::fs::create_dir_all(&destino).map_err(e)?;
@@ -374,29 +386,100 @@ impl Biblioteca {
         r
     }
 
+    fn id_livre(&self, nome: &str) -> R<String> {
+        let base: String = nome.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
+        let base = base.trim().to_string();
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.pasta(&id)?.exists() && !so_resto(&self.pasta(&id)?) {
+            id = format!("{base} {n}");
+            n += 1;
+        }
+        Ok(id)
+    }
+
+    /// Música do zero: sem faixa nenhuma, com `compassos` de tamanho.
+    pub fn cria(&self, nome: &str, tom: &str, bpm: f64, tempos: i64, den: i64, compassos: i64) -> R<Ficha> {
+        let nome: String = nome.trim().chars().take(80).collect();
+        if nome.is_empty() {
+            return Err("A música precisa de um nome".into());
+        }
+        if !(20.0..=400.0).contains(&bpm) {
+            return Err("O BPM precisa ficar entre 20 e 400".into());
+        }
+        if !(1..=500).contains(&compassos) {
+            return Err("O tamanho precisa ficar entre 1 e 500 compassos".into());
+        }
+        let tempos = tempos.clamp(1, 12);
+        let duracao = (SR * 60.0 / bpm * (tempos * compassos) as f64).round() as i64;
+        let f = Ficha {
+            id: self.id_livre(&nome)?,
+            nome,
+            tom: tom.into(),
+            bpm,
+            tempos,
+            den: if den == 8 { 8 } else { 4 },
+            semis: 0,
+            veloc: 1.0,
+            capa: None,
+            letra: Letra::default(),
+            varia: false,
+            inicio: 0.0,
+            duracao,
+            faixas: vec![],
+            partes: vec![],
+            guias: vec![],
+            ordem: vec![],
+            picos: vec![0; duracao as usize / 2400 + 1],
+        };
+        std::fs::create_dir_all(self.pasta(&f.id)?).map_err(e)?;
+        self.salva(&f)?;
+        Ok(f)
+    }
+
+    /// Põe mais áudios numa música que já existe. Quem chama grava a ficha.
+    pub fn soma(&self, f: &mut Ficha, caminhos: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<()> {
+        let arqs: Vec<PathBuf> = caminhos.iter().flat_map(|c| if c.is_dir() { audios(c) } else if e_audio(c) { vec![c.clone()] } else { vec![] }).collect();
+        if arqs.is_empty() {
+            return Err("Não achei arquivos de áudio aí".into());
+        }
+        if f.faixas.len() + arqs.len() > crate::motor::GUIA {
+            return Err(format!("Ficariam {} faixas. O limite é {}.", f.faixas.len() + arqs.len(), crate::motor::GUIA));
+        }
+        let p = self.pasta(&f.id)?;
+        let numero = |n: &str| n.split('.').next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
+        let ja = std::fs::read_dir(&p).map_err(e)?.flatten().map(|x| numero(&x.file_name().to_string_lossy())).max().unwrap_or(0);
+        let destino = self.raiz.join("musicas").join(format!("{PROVISORIA}{}", f.id));
+        std::fs::create_dir_all(&destino).map_err(e)?;
+        let r = converte_faixas(&destino, ja, &f.nome, &arqs, aviso).and_then(|v| {
+            for (x, _, c) in v {
+                std::fs::rename(destino.join(&x.arq), p.join(&x.arq)).map_err(e)?;
+                // o click da música nova mostra onde cai o tempo 1
+                if let Some(c) = c.filter(|c| f.faixas.is_empty() && f.partes.is_empty() && f.guias.is_empty() && (c.bpm / f.bpm - 1.0).abs() < 0.01) {
+                    f.inicio = c.inicio;
+                }
+                f.duracao = f.duracao.max(crate::tom::tamanho(x.quadros, f.veloc));
+                f.faixas.push(x);
+            }
+            desenha(&p, f)
+        });
+        let _ = std::fs::remove_dir_all(&destino);
+        r
+    }
+
+    /// Tira uma faixa da música. O arquivo convertido sai no próximo `prepara_tom`; o original nem é tocado.
+    pub fn tira(&self, f: &mut Ficha, arq: &str) -> R<()> {
+        let i = f.faixas.iter().position(|x| x.arq == arq).ok_or("Essa faixa não está mais na música")?;
+        f.faixas.remove(i);
+        desenha(&self.pasta(&f.id)?, f)
+    }
+
     fn converte(&self, destino: &Path, id: &str, pistas: &crate::projeto::DoNome, projeto: Option<crate::projeto::Projeto>, capa: Option<PathBuf>, arqs: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
         let nome = &pistas.nome;
-        let prox = AtomicUsize::new(0);
-        let feitas = AtomicUsize::new(0);
-        let saida: Mutex<Vec<(usize, R<(FaixaInfo, Vec<f32>, Option<Click>)>)>> = Mutex::new(vec![]);
-        std::thread::scope(|s| {
-            for _ in 0..3.min(arqs.len()) {
-                s.spawn(|| loop {
-                    let i = prox.fetch_add(1, Ordering::Relaxed);
-                    let Some(a) = arqs.get(i) else { break };
-                    let r = uma_faixa(a, destino, i);
-                    aviso(format!("{nome}: {} de {} faixas", feitas.fetch_add(1, Ordering::Relaxed) + 1, arqs.len()));
-                    saida.lock().unwrap().push((i, r));
-                });
-            }
-        });
-        let mut v = saida.into_inner().unwrap();
-        v.sort_by_key(|x| x.0);
         let mut faixas = vec![];
         let mut soma: Vec<f32> = vec![];
         let mut click = None;
-        for (i, r) in v {
-            let (f, picos, c) = r.map_err(|m| format!("{}: {m}", arqs[i].file_name().unwrap_or_default().to_string_lossy()))?;
+        for (f, picos, c) in converte_faixas(destino, 0, nome, arqs, aviso)? {
             if !f.fones {
                 soma.resize(soma.len().max(picos.len()), 0.0);
                 for (a, b) in soma.iter_mut().zip(&picos) {
@@ -467,6 +550,42 @@ impl Biblioteca {
     }
 }
 
+/// Converte os áudios para `destino`, numerados a partir de `ja` + 1, na ordem recebida.
+fn converte_faixas(destino: &Path, ja: usize, nome: &str, arqs: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<Vec<(FaixaInfo, Vec<f32>, Option<Click>)>> {
+    let (prox, feitas) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let saida = Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..3.min(arqs.len()) {
+            s.spawn(|| loop {
+                let i = prox.fetch_add(1, Ordering::Relaxed);
+                let Some(a) = arqs.get(i) else { break };
+                let r = uma_faixa(a, destino, ja + i);
+                aviso(format!("{nome}: {} de {} faixas", feitas.fetch_add(1, Ordering::Relaxed) + 1, arqs.len()));
+                saida.lock().unwrap().push((i, r));
+            });
+        }
+    });
+    let mut v = saida.into_inner().unwrap();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|(i, r)| r.map_err(|m: String| format!("{}: {m}", arqs[i].file_name().unwrap_or_default().to_string_lossy()))).collect()
+}
+
+/// Refaz o desenho da onda a partir das faixas da banda, na velocidade original.
+fn desenha(p: &Path, f: &mut Ficha) -> R<()> {
+    let mut soma = vec![0f32; (f.duracao as f64 * f.veloc) as usize / 2400 + 1];
+    for x in f.faixas.iter().filter(|x| !x.fones && x.quadros > 0) {
+        let a = File::open(p.join(&x.arq)).map_err(|er| format!("{}: {er}", x.nome))?;
+        let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
+        for (s, c) in soma.iter_mut().zip(mapa.chunks(4800 * x.canais.max(1))) {
+            let v = c.chunks_exact(2).fold(0f32, |m, b| m.max((i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).abs()));
+            *s += v * v;
+        }
+    }
+    let mx = soma.iter().cloned().fold(1e-9f32, f32::max).sqrt();
+    f.picos = soma.iter().map(|v| (v.sqrt() / mx * 255.0) as u8).collect();
+    Ok(())
+}
+
 fn abre_em(p: &Path, f: &Ficha) -> R<Vec<Faixa>> {
     f.faixas
         .iter()
@@ -475,13 +594,13 @@ fn abre_em(p: &Path, f: &Ficha) -> R<Vec<Faixa>> {
             // o arquivo é nosso e ninguém escreve nele depois de importado
             let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
             let quadros = (mapa.len() / 2 / x.canais.max(1)) as i64;
-            Ok(Faixa { mapa, canais: x.canais, quadros, fones: x.fones })
+            Ok(Faixa { mapa, canais: x.canais, quadros, fones: x.fones, guia: x.guia == Some(true) })
         })
         .collect()
 }
 
 fn ouve(p: &Path, f: &Ficha) -> Option<(Vec<Parte>, usize)> {
-    let g = f.faixas.iter().find(|x| e_guia(&x.nome))?;
+    let g = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| e_guia(&x.nome)))?;
     crate::escuta::da_faixa(&p.join(g.arq_em(f.semis, f.veloc)), f, g.canais)
 }
 
@@ -606,6 +725,9 @@ pub fn grava(p: &Path, b: &[u8]) -> R<()> {
     std::fs::rename(&t, p).map_err(e)
 }
 
+fn e_audio(x: &Path) -> bool {
+    matches!(x.extension().map(|s| s.to_string_lossy().to_lowercase()).as_deref(), Some("wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff"))
+}
 pub fn audios(p: &Path) -> Vec<PathBuf> {
     let mut v: Vec<_> = std::fs::read_dir(p)
         .into_iter()
@@ -613,7 +735,7 @@ pub fn audios(p: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|x| x.path())
         .filter(|x| x.is_file() && !x.file_name().unwrap_or_default().to_string_lossy().starts_with('.'))
-        .filter(|x| matches!(x.extension().map(|s| s.to_string_lossy().to_lowercase()).as_deref(), Some("wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff")))
+        .filter(|x| e_audio(x))
         .collect();
     v.sort_by_key(|x| x.file_name().unwrap_or_default().to_string_lossy().to_lowercase());
     v
@@ -652,9 +774,8 @@ fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Opti
         w.write_all(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).map_err(e)?;
     }
     w.flush().map_err(e)?;
-    let nome = if guia { "Guia da faixa".into() } else { nome };
-    // a guia que já vem na música começa muda: quem fala é a voz do app
-    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, mudo: guia, fixa: None, lado: 0.0 };
+    let nome = if guia { "Guia".into() } else { nome };
+    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, mudo: false, fixa: None, lado: 0.0, guia: Some(guia) };
     Ok((info, picos, achado))
 }
 

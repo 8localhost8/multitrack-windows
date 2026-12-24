@@ -1,6 +1,6 @@
 [package]
 name = "multitrack"
-version = "0.4.0"
+version = "0.6.2"
 edition = "2021"
 default-run = "multitrack"
 
@@ -25,6 +25,8 @@ rustfft = "6"
 base64 = "0.23"
 if-addrs = "0.13"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
 
 [features]

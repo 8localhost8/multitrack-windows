@@ -4,8 +4,7 @@
 !/.gitattributes
 !/README.md
 !/compilar.ps1
-!/instalar.ps1
-!/Instalar-Multitrack.cmd
+!/instalador
 !/app
 !/Multitrack
 

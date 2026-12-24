@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/situa%C3%A7%C3%A3o-em%20teste-f5c518?style=flat-square" alt="Em teste">
 </p>
 
-<p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.cmd">⬇️ Baixar o instalador</a></b></p>
+<p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe">⬇️ Baixar o instalador</a></b></p>
 
 Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confira as partes e toque. Uma voz em português avisa o que vem: *"Refrão... três, quatro"*.
 
@@ -35,14 +35,14 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 
 ## Instalar
 
-1. Baixe o **[Instalar-Multitrack.cmd](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.cmd)** e abra com dois cliques.
-2. Espere terminar. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
+1. Baixe o **[Instalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe)** e abra.
+2. Clique em **Instalar**. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
 3. Abra pelo menu Iniciar ou pela área de trabalho.
 
 Não pede senha de administrador. Para atualizar, abra o instalador de novo. Para remover, use **Configurações > Aplicativos**: suas músicas ficam.
 
 > [!NOTE]
-> O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". O instalador é um [script que você pode ler](instalar.ps1). Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.
+> O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.
 
 ## Primeiros passos
 
@@ -73,14 +73,14 @@ Precisa do [Rust](https://rustup.rs) e do [llvm-mingw](https://github.com/mstors
 powershell -ExecutionPolicy Bypass -File compilar.ps1
 ```
 
-Os arquivos da versão saem na pasta `lancamento`.
+O programa e o instalador saem na pasta `lancamento`.
 
 | Pasta | O que tem |
 |---|---|
 | `app/src` | Motor de som, importação, rede e Holyrics (Rust) |
 | `app/ui` | Tela (HTML, CSS e JavaScript) |
 | `app/vozes` | Voz guia |
-| `instalar.ps1` | Instalador |
+| `instalador` | Instalador (Rust) |
 
 </details>
 
