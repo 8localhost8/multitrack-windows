@@ -456,7 +456,7 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
                 let ids = a.le("culto.json");
                 rep = json!({"atual": 0, "listas": [{"nome": "Culto", "ids": if ids.is_array() { ids } else { json!([]) }}]});
             }
-            Ok(json!({"rev": rev, "biblioteca": todas.iter().map(resumo).collect::<Vec<_>>(), "repertorios": rep, "ajustes": a.le("ajustes.json"), "pacotes": pacotes(a), "musica": musica, "solos": *a.solos.lock().unwrap(), "holy": holy_info(a)}))
+            Ok(json!({"rev": rev, "versao": env!("CARGO_PKG_VERSION"), "biblioteca": todas.iter().map(resumo).collect::<Vec<_>>(), "repertorios": rep, "ajustes": a.le("ajustes.json"), "pacotes": pacotes(a), "musica": musica, "solos": *a.solos.lock().unwrap(), "holy": holy_info(a)}))
         }
         "salva_repertorios" => grava(&a.arq("repertorios.json"), &serde_json::to_vec(&v["v"]).unwrap()).map(|_| Value::Null),
         "salva_ajustes" => {
