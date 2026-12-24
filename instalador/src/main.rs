@@ -1,6 +1,7 @@
-//! Instala o Multitrack na conta de quem usa, sem pedir senha de administrador.
+//! Instala ou desinstala o Multitrack na conta de quem usa, sem pedir senha de administrador.
 //! Baixa a versão mais nova do GitHub, confere os arquivos, instala o WebView2 se faltar e cria os atalhos.
-//! `--desinstalar` tira tudo, menos as músicas. `--quieto` não mostra janela.
+//! Quando aberto como `Desinstalar*.exe` ou com `--desinstalar`, tira só o aplicativo (preserva `Documentos\Multitrack` e o WebView2).
+//! `--quieto` não mostra janela.
 #![windows_subsystem = "windows"]
 
 use sha2::{Digest, Sha256};
@@ -33,9 +34,18 @@ const WEBVIEW: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 const ARQUIVOS: [&str; 2] = ["Multitrack.exe", "WebView2Loader.dll"];
 const TIRA: &str = "Desinstalar.exe";
 const CHAVE_PADRAO: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Multitrack";
+#[cfg(not(feature = "teste_local"))]
+const CACHE_TAURI: &str = "br.multitrack.app";
 const MAX_BYTES_SOMAS: u64 = 64 * 1024;
 const MAX_BYTES_BINARIO: u64 = 250 * 1024 * 1024;
 const ICONE_PRINCIPAL: *const u16 = 32512 as *const u16;
+
+#[derive(Clone, Debug)]
+enum Desfecho {
+    Instalado,
+    Desinstalado(PathBuf),
+    JaNaoEstavaInstalado,
+}
 
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -47,6 +57,13 @@ fn w_path(p: &Path) -> Vec<u16> {
 
 fn eh_https(url: &str) -> bool {
     url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+}
+
+fn nome_eh_desinstalador() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+        .is_some_and(|n| n.starts_with("desinstalar"))
 }
 
 fn url_base() -> String {
@@ -75,6 +92,17 @@ fn pasta() -> R<PathBuf> {
     }
     let local = std::env::var_os("LOCALAPPDATA").ok_or("Não achei a pasta de programas do Windows.")?;
     Ok(PathBuf::from(local).join("Programs").join("Multitrack"))
+}
+
+fn pasta_cache_app() -> Option<PathBuf> {
+    #[cfg(feature = "teste_local")]
+    {
+        return std::env::var_os("MULTITRACK_CACHE_EM").map(PathBuf::from);
+    }
+    #[cfg(not(feature = "teste_local"))]
+    {
+        std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(CACHE_TAURI))
+    }
 }
 
 /// Remove sobras antigas `multitrack-uninst-*.exe` em `%TEMP%` que já não estejam abertas.
@@ -501,9 +529,10 @@ fn mesmo_alvo_apos_remover(lido: &Path, pasta_inst: &Path, nome_arq: &str) -> bo
     }
 }
 
-fn remove_atalhos(pasta_inst: &Path) {
-    let Ok(_com) = ComGuard::novo() else { return };
-    let Ok(atalhos) = caminhos_atalhos() else { return };
+fn remove_atalhos(pasta_inst: &Path) -> bool {
+    let Ok(_com) = ComGuard::novo() else { return false };
+    let Ok(atalhos) = caminhos_atalhos() else { return false };
+    let mut removeu_algum = false;
 
     for lnk in atalhos {
         if !lnk.exists() {
@@ -526,10 +555,11 @@ fn remove_atalhos(pasta_inst: &Path) {
                 }
             }
         }
-        if aponta {
-            let _ = std::fs::remove_file(&lnk);
+        if aponta && std::fs::remove_file(&lnk).is_ok() {
+            removeu_algum = true;
         }
     }
+    removeu_algum
 }
 
 // ---------- registro e instalação
@@ -562,8 +592,8 @@ fn registra(p: &Path) -> R<()> {
         & poe_texto("Publisher", "8localhost8".into())
         & poe_texto("InstallLocation", p.display().to_string())
         & poe_texto("URLInfoAbout", "https://github.com/8localhost8/multitrack-windows".into())
-        & poe_texto("UninstallString", format!("\"{desinst}\" --desinstalar"))
-        & poe_texto("QuietUninstallString", format!("\"{desinst}\" --desinstalar --quieto"))
+        & poe_texto("UninstallString", format!("\"{desinst}\""))
+        & poe_texto("QuietUninstallString", format!("\"{desinst}\" --quieto"))
         & poe_numero("NoModify", 1)
         & poe_numero("NoRepair", 1);
     ok.then_some(()).ok_or("Não consegui registrar o programa no Windows.".into())
@@ -592,7 +622,7 @@ fn confere_arquivos_livres(pasta_inst: &Path, inclui_tira: bool) -> R<()> {
     Ok(())
 }
 
-fn instala(diz: &dyn Fn(&str), barra: &dyn Fn(Option<u32>)) -> R<()> {
+fn instala(diz: &dyn Fn(&str), barra: &dyn Fn(Option<u32>)) -> R<Desfecho> {
     limpa_sobras_temp();
     let p = pasta()?;
     confere_arquivos_livres(&p, false)?;
@@ -668,7 +698,7 @@ fn instala(diz: &dyn Fn(&str), barra: &dyn Fn(Option<u32>)) -> R<()> {
         }
         registra(&p)?;
         cria_atalhos(&p)?;
-        Ok(())
+        Ok(Desfecho::Instalado)
     })();
 
     let _ = std::fs::remove_dir_all(&tmp);
@@ -720,23 +750,46 @@ fn limpa_interno(pid_pai: Option<u32>, pasta_inst: &Path) {
     limpa_sobras_temp();
 }
 
-fn desinstala(diz: &dyn Fn(&str)) -> R<PathBuf> {
-    diz("Tirando o Multitrack...");
+/// Remove apenas o aplicativo Multitrack, o cache da janela, os atalhos e o registro do Windows.
+/// Preserva integralmente `Documentos\Multitrack` (músicas e repertórios) e o WebView2 do sistema.
+fn desinstala(diz: &dyn Fn(&str)) -> R<Desfecho> {
+    limpa_sobras_temp();
+    diz("Tirando o aplicativo Multitrack...");
     let p = pasta()?;
     confere_arquivos_livres(&p, false)?;
+
+    let mut achou_algo = p.exists();
     for a in ARQUIVOS {
         let arq = p.join(a);
         if arq.exists() {
+            achou_algo = true;
             std::fs::remove_file(&arq).map_err(|_| "Feche o Multitrack que está aberto e tente de novo.".to_string())?;
         }
     }
-    remove_atalhos(&p);
+
+    if remove_atalhos(&p) {
+        achou_algo = true;
+    }
+
+    if let Some(cache) = pasta_cache_app() {
+        if cache.exists() {
+            achou_algo = true;
+            let _ = std::fs::remove_dir_all(&cache);
+        }
+    }
+
     let chave = w(&chave_registro());
     // SAFETY: chave terminada em zero
-    unsafe {
-        RegDeleteTreeW(HKEY_CURRENT_USER, chave.as_ptr());
+    let reg_apagado = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, chave.as_ptr()) == ERROR_SUCCESS };
+    if reg_apagado {
+        achou_algo = true;
     }
-    Ok(p)
+
+    if achou_algo {
+        Ok(Desfecho::Desinstalado(p))
+    } else {
+        Ok(Desfecho::JaNaoEstavaInstalado)
+    }
 }
 
 // ---------- interface gráfica nativa (TaskDialogIndirect)
@@ -746,7 +799,7 @@ static TIRANDO: AtomicBool = AtomicBool::new(false);
 static ANDANDO: AtomicBool = AtomicBool::new(false);
 static EM_MARQUEE: AtomicBool = AtomicBool::new(true);
 static ABRE: AtomicBool = AtomicBool::new(false);
-static FIM: Mutex<Option<R<Option<PathBuf>>>> = Mutex::new(None);
+static FIM: Mutex<Option<R<Desfecho>>> = Mutex::new(None);
 const FAZ: i32 = 100;
 
 fn manda(msg: i32, a: WPARAM, b: LPARAM) {
@@ -802,9 +855,9 @@ unsafe extern "system" fn ouve(j: HWND, aviso: u32, a: WPARAM, _: LPARAM, _: isi
                 std::thread::spawn(|| {
                     let res = std::panic::catch_unwind(|| {
                         if TIRANDO.load(SeqCst) {
-                            desinstala(&escreve).map(Some)
+                            desinstala(&escreve)
                         } else {
-                            instala(&escreve, &ajusta_barra).map(|()| None)
+                            instala(&escreve, &ajusta_barra)
                         }
                     })
                     .unwrap_or_else(|_| Err("Erro interno inesperado.".into()));
@@ -866,20 +919,16 @@ fn main() {
         return;
     }
 
-    let tira = args.iter().any(|a| a == "--desinstalar");
+    let tira = nome_eh_desinstalador() || args.iter().any(|a| a == "--desinstalar");
     TIRANDO.store(tira, SeqCst);
     if args.iter().any(|a| a == "--quieto") {
-        let r = if tira {
-            desinstala(&|_| {}).map(Some)
-        } else {
-            instala(&|_| {}, &|_| {}).map(|()| None)
-        };
+        let r = if tira { desinstala(&|_| {}) } else { instala(&|_| {}, &|_| {}) };
         match r {
-            Ok(Some(pasta_remover)) => {
+            Ok(Desfecho::Desinstalado(pasta_remover)) => {
                 agenda_auto_remocao(&pasta_remover);
                 std::process::exit(0);
             }
-            Ok(None) => std::process::exit(0),
+            Ok(Desfecho::Instalado | Desfecho::JaNaoEstavaInstalado) => std::process::exit(0),
             Err(m) => {
                 let _ = std::fs::write(std::env::temp_dir().join("multitrack-instala.txt"), m);
                 std::process::exit(1);
@@ -888,7 +937,11 @@ fn main() {
     }
 
     if tira {
-        janela("Desinstalar o Multitrack?", "Suas músicas em Documentos\\Multitrack não são apagadas.", Some("Desinstalar"));
+        janela(
+            "Desinstalar o Multitrack?",
+            "Remove apenas o aplicativo Multitrack, os atalhos e o registro do Windows. Suas músicas e repertórios em Documentos\\Multitrack e o WebView2 do Windows não são apagados.",
+            Some("Desinstalar"),
+        );
     } else {
         janela(
             "Instalar o Multitrack",
@@ -902,11 +955,22 @@ fn main() {
         Err(m) => {
             janela("Não deu certo", &m, None);
         }
-        Ok(Some(pasta_remover)) => {
-            janela("Multitrack desinstalado", "Suas músicas continuam em Documentos\\Multitrack.", None);
+        Ok(Desfecho::Desinstalado(pasta_remover)) => {
+            janela(
+                "Multitrack desinstalado",
+                "O aplicativo foi removido. Suas músicas e repertórios continuam em Documentos\\Multitrack.",
+                None,
+            );
             agenda_auto_remocao(&pasta_remover);
         }
-        Ok(None) => {
+        Ok(Desfecho::JaNaoEstavaInstalado) => {
+            janela(
+                "Multitrack já não está instalado",
+                "Nenhum arquivo do aplicativo foi encontrado neste computador. Suas músicas em Documentos\\Multitrack continuam intactas.",
+                None,
+            );
+        }
+        Ok(Desfecho::Instalado) => {
             ABRE.store(true, SeqCst);
             if janela("Multitrack instalado", "Ele está no menu Iniciar e na área de trabalho.", Some("Abrir agora")) == FAZ {
                 if let Ok(p) = pasta() {

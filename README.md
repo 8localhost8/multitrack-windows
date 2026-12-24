@@ -39,7 +39,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 2. Clique em **Instalar**. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
 3. Abra pelo menu Iniciar ou pela área de trabalho.
 
-Não pede senha de administrador. Para atualizar, abra o instalador de novo. Para remover, use **Configurações > Aplicativos**: suas músicas ficam.
+Não pede senha de administrador. Para atualizar, abra o instalador de novo. Para remover apenas o aplicativo, use **Configurações > Aplicativos** ou baixe e abra o **[Desinstalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Desinstalar-Multitrack.exe)**: suas músicas em `Documentos\Multitrack` ficam intactas.
 
 > [!NOTE]
 > O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.

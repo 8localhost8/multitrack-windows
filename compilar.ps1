@@ -11,11 +11,12 @@ foreach ($p in 'app', 'instalador') {
 }
 Copy-Item "$raiz\app\target\release\multitrack.exe" "$sai\Multitrack.exe" -Force
 Copy-Item "$raiz\instalador\target\release\instalador.exe" "$sai\Instalar-Multitrack.exe" -Force
+Copy-Item "$raiz\instalador\target\release\instalador.exe" "$sai\Desinstalar-Multitrack.exe" -Force
 $lock = [IO.File]::ReadAllText("$raiz\app\Cargo.lock")
 $ver = [regex]::Match($lock, 'name = "webview2-com-sys"\r?\nversion = "([^"]+)"').Groups[1].Value
 if (-not $ver) { throw "Versao de webview2-com-sys nao encontrada em app\Cargo.lock" }
 $dll = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src\*\webview2-com-sys-$ver\x64\WebView2Loader.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $dll) { throw "WebView2Loader.dll nao encontrada para webview2-com-sys $ver" }
 Copy-Item $dll.FullName "$sai\WebView2Loader.dll" -Force
-$linhas = foreach ($a in 'Multitrack.exe', 'WebView2Loader.dll', 'Instalar-Multitrack.exe') { (Get-FileHash "$sai\$a" -Algorithm SHA256).Hash.ToLower() + "  $a" }
+$linhas = foreach ($a in 'Multitrack.exe', 'WebView2Loader.dll', 'Instalar-Multitrack.exe', 'Desinstalar-Multitrack.exe') { (Get-FileHash "$sai\$a" -Algorithm SHA256).Hash.ToLower() + "  $a" }
 [IO.File]::WriteAllText("$sai\SHA256SUMS.txt", ($linhas -join "`n") + "`n")
