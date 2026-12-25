@@ -51,22 +51,29 @@
   <aside>
     <section class="cartao setlist"><header><button id="repBotao"><svg viewBox="0 0 24 24" class="traco"><path d="M15 5l-7 7 7 7"/></svg><h2 id="repNome">Repertórios</h2></button><button id="edlista" aria-pressed="false">Organizar</button><button id="mais" class="ciano">+ Música</button></header><ol id="setlist"></ol></section>
     <section class="cartao baixo">
-      <div class="abas" role="tablist"><button role="tab" id="abaPad" aria-selected="true">Pad</button><button role="tab" id="abaVoz" aria-selected="false">Avisos com voz</button></div>
+      <div class="abas" role="tablist"><button role="tab" id="abaPad" aria-selected="true" aria-controls="painelPad">Pad</button><button role="tab" id="abaVoz" aria-selected="false" aria-controls="painelVoz" tabindex="-1">Avisos com voz</button><button role="tab" id="abaCifra" aria-selected="false" aria-controls="painelCifra" tabindex="-1">Cifra</button></div>
       <div id="painelPad" class="pad"><div id="teclas"></div><div class="canal banda" id="padvol"></div></div>
       <div id="painelVoz" class="voz" hidden></div>
+      <div id="painelCifra" class="cifra" hidden>
+        <div class="cifraTopo"><b id="cifraTom">Tom ?</b><span class="capo"><button id="capoMenos" aria-label="Capotraste uma casa para trás">−</button><b id="capoN" role="status">Sem capo</b><button id="capoMais" aria-label="Capotraste uma casa para a frente">+</button></span><span id="cifraForma"></span>
+          <span class="cifraFim"><button id="letraMenos" aria-label="Letra menor">A−</button><button id="letraMais" aria-label="Letra maior">A+</button><button id="cifraEdita">Editar</button><button id="cifraAmpla" class="ciano" aria-pressed="false" aria-label="Cifra na tela inteira" title="Cifra na tela inteira"><svg viewBox="0 0 24 24" class="traco"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span>Ampliar</span></button></span></div>
+        <div id="cifraMarca" hidden><p id="marcaDica" role="status"></p><button id="marcaToca">Tocar</button><button id="marcaProx" class="ciano"></button><button id="marcaVolta">Desfazer</button><button id="marcaSozinho">Encaixar sozinho</button><button id="marcaLimpa">Apagar marcas</button><button id="marcaSai">Cancelar</button><button id="marcaSalva" class="preto">Salvar</button></div>
+        <div id="cifraTexto" tabindex="0" role="region" aria-label="Letra com cifra"></div>
+        <button id="cifraSem" hidden>Ela ainda não anda sozinha. Marcar tocando</button><button id="cifraSegue" class="ciano" hidden>Seguir</button>
+      </div>
     </section>
   </aside>
   <nav id="atalhos" aria-label="Painéis">
     <button data-painel="rep" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 6h16M4 11h16M4 16h8M16 14v6l4-3z"/></svg><small>Músicas</small></button>
     <button data-painel="voz" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 10v4h4l5 4V6L8 10zM16.500 9a4 4 0 010 6M19 6.500a8 8 0 010 11"/></svg><small>Avisos</small></button>
     <button data-painel="pad" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M4 5h4v5H4zM10 5h4v5h-4zM16 5h4v5h-4zM4 14h4v5H4zM10 14h4v5h-4zM16 14h4v5h-4z"/></svg><small>Pad</small></button>
+    <button data-painel="cifra" aria-pressed="false"><svg viewBox="0 0 24 24" class="traco"><path d="M9 18V6l10-2v11"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="15" r="2.500"/></svg><small>Cifra</small></button>
   </nav>
 </main>
 <div id="fundoPainel" hidden></div>
-<div id="vire"><svg viewBox="0 0 24 24" class="traco"><path d="M3 9h18v10H3zM17.500 14h.01M8 5.500A6 6 0 0116 5M16 2v3h-3"/></svg><b>Use o celular deitado</b><button class="ciano" id="cheia">Abrir em tela cheia</button><p id="vireDica"></p></div>
+<div id="vire"><svg viewBox="0 0 24 24" class="traco"><path d="M3 9h18v10H3zM17.500 14h.01M8 5.500A6 6 0 0116 5M16 2v3h-3"/></svg><b>Use o celular deitado</b><button class="ciano" id="cheia">Abrir em tela cheia</button><button id="vireCifra">Ver só a cifra, em pé</button><p id="vireDica"></p></div>
 <div id="solta" hidden>Solte a pasta aqui</div>
 <div id="aviso" role="status"></div>
 <dialog id="dlg"><h2></h2><div class="corpo"></div><button class="ciano" id="dlgok">Pronto</button></dialog>
-<dialog id="pin"><h2>PIN do Multitrack</h2><p>Está no computador, em Ajustes, "Usar pelo celular".</p><input id="pinN" type="text" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><p id="pinErro" role="alert"></p><button class="ciano" id="pinOk">Entrar</button></dialog>
 <script src="tela.js"></script>
 </body></html>

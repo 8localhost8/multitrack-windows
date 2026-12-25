@@ -35,8 +35,8 @@ fn modelos() -> &'static [Modelo] {
     })
 }
 
-/// 48 kHz com 1 ou 2 canais vira 16 kHz mono.
-fn dezesseis(d: &[f32], ch: usize) -> Vec<f32> {
+/// 48 kHz vira 16 kHz. `le` diz cada quadro já em mono: a faixa inteira não precisa estar na memória.
+fn dezesseis(quadros: usize, le: impl Fn(usize) -> f32) -> Vec<f32> {
     const T: i64 = 24;
     let h: Vec<f32> = (-T..=T)
         .map(|k| {
@@ -45,8 +45,18 @@ fn dezesseis(d: &[f32], ch: usize) -> Vec<f32> {
             (s * 0.92 / 3.0 * (0.5 + 0.5 * (std::f64::consts::PI * k as f64 / (T + 1) as f64).cos())) as f32
         })
         .collect();
-    let m: Vec<f32> = d.chunks_exact(ch).map(|q| q.iter().sum::<f32>() / ch as f32).collect();
-    (0..m.len() / 3).map(|i| h.iter().enumerate().map(|(k, h)| h * m.get((i as i64 * 3 + k as i64 - T) as usize).copied().unwrap_or(0.0)).sum()).collect()
+    const PASSO: usize = 4096;
+    let mut m = vec![0f32; PASSO * 3 + h.len()];
+    let mut o = Vec::with_capacity(quadros / 3);
+    while o.len() < quadros / 3 {
+        let ini = o.len() as i64 * 3 - T;
+        for (k, x) in m.iter_mut().enumerate() {
+            *x = usize::try_from(ini + k as i64).ok().filter(|q| *q < quadros).map_or(0.0, &le);
+        }
+        let n = PASSO.min(quadros / 3 - o.len());
+        o.extend((0..n).map(|i| h.iter().zip(&m[i * 3..]).map(|(h, x)| h * x).sum::<f32>()));
+    }
+    o
 }
 
 /// Trechos com fala, em centésimos de segundo.
@@ -120,12 +130,11 @@ fn diferenca(a: &Som, b: &Som) -> f32 {
     ant[b.len()] / (a.len() + b.len()) as f32
 }
 
-/// Falas da guia: (segundo em que começa, nome). `None` = não conheço essa fala.
-pub fn falas(d: &[f32], ch: usize) -> Vec<(f64, Option<String>)> {
-    let som = dezesseis(d, ch);
+/// Falas da guia, em 16 kHz: (segundo em que começa, nome). `None` = não conheço essa fala.
+fn falas(som: &[f32]) -> Vec<(f64, Option<String>)> {
     let quieto = som.iter().fold(0f32, |m, x| m.max(x.abs())) * 0.04;
     let mut v = vec![];
-    for (a, b) in trechos(&som) {
+    for (a, b) in trechos(som) {
         let s = retrato(&som[a * 160..(b * 160).min(som.len())]);
         // duas falas emendadas ("Refrão, toda a banda") são comparadas uma de cada vez
         let mut p = 0;
@@ -184,18 +193,18 @@ fn soma_faladas(v: &mut Vec<(f64, Option<String>)>, novas: &[(f64, String)]) {
     }
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
 }
-/// Partes pela guia. Cada fala vem antes do compasso em que a parte entra.
-pub fn partes(f: &Ficha, d: &[f32], ch: usize) -> (Vec<Parte>, usize) {
+/// Partes pela guia, em 16 kHz. Cada fala vem antes do compasso em que a parte entra.
+fn partes(f: &Ficha, som: &[f32]) -> (Vec<Parte>, usize) {
     let (c, comp) = (f.comeco(), f.batida() * f.tempos as f64);
     let mut v: Vec<Parte> = vec![];
     let mut nao = 0;
     if comp <= 0.0 {
         return (v, 0);
     }
-    let mut ditas = falas(d, ch);
+    let mut ditas = falas(som);
     // voz que o dicionário não conhece: o reconhecedor de fala, se foi baixado, completa
     if ditas.iter().any(|x| x.1.is_none()) && crate::fala::tem() {
-        if let Ok(p) = crate::fala::palavras(&dezesseis(d, ch)) {
+        if let Ok(p) = crate::fala::palavras(som) {
             soma_faladas(&mut ditas, &crate::fala::partes(&p));
         }
     }
@@ -215,27 +224,32 @@ pub fn partes(f: &Ficha, d: &[f32], ch: usize) -> (Vec<Parte>, usize) {
 
 /// Lê a faixa guia já importada.
 pub fn da_faixa(p: &Path, f: &Ficha, canais: usize) -> Option<(Vec<Parte>, usize)> {
-    let b = std::fs::read(p).ok()?;
-    let d: Vec<f32> = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect();
+    let arq = std::fs::File::open(p).ok()?;
+    // o arquivo é nosso e ninguém escreve nele depois de importado
+    let mapa = unsafe { memmap2::Mmap::map(&arq).ok()? };
     let ch = canais.max(1);
     // a guia pode ter sido movida ou cortada: ouve como ela toca na música
-    let quadros = (d.len() / ch) as i64;
+    let quadros = (mapa.len() / 2 / ch) as i64;
     let (desl, de, ate) = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| crate::biblioteca::e_guia(&x.nome))).map_or((0, 0, quadros), |x| x.trecho(f.veloc, quadros));
-    if (desl, de, ate) == (0, 0, quadros) {
-        return Some(partes(f, &d, ch));
-    }
-    let mut n = vec![0f32; (desl + ate).max(0) as usize * ch];
-    for q in de.max(-desl)..ate {
-        let (a, b) = (q as usize * ch, (q + desl) as usize * ch);
-        n[b..b + ch].copy_from_slice(&d[a..a + ch]);
-    }
-    Some(partes(f, &n, ch))
+    let le = |q: usize| {
+        let q = q as i64 - desl;
+        if q < de || q >= ate {
+            return 0.0;
+        }
+        let i = q as usize * ch * 2;
+        mapa[i..i + ch * 2].chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).sum::<f32>() / ch as f32
+    };
+    Some(partes(f, &dezesseis((desl + ate).max(0) as usize, le)))
 }
 
 #[cfg(test)]
 mod teste {
     use super::*;
     use crate::biblioteca::decodifica;
+
+    fn tudo(d: &[f32], ch: usize) -> Vec<f32> {
+        dezesseis(d.len() / ch, |q| d[q * ch..(q + 1) * ch].iter().sum::<f32>() / ch as f32)
+    }
 
     /// Refaz `guias.bin`. Cada linha de MULTITRACK_FALAS: arquivo, segundo, nome (separados por tab).
     #[test]
@@ -248,7 +262,7 @@ mod teste {
             let c: Vec<&str> = l.split('\t').collect();
             if arq.0 != c[0] {
                 let (ch, d) = decodifica(Path::new(c[0])).unwrap();
-                arq = (c[0].into(), dezesseis(&d, ch));
+                arq = (c[0].into(), tudo(&d, ch));
             }
             let t: f64 = c[1].parse().unwrap();
             let tr = trechos(&arq.1);
@@ -261,6 +275,24 @@ mod teste {
             o.extend(s.iter().flatten().map(|x| (x * 16.0).round() as i8 as u8));
         }
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/guias.bin"), o).unwrap();
+    }
+
+    /// Aos pedaços tem que dar o mesmo que a conta com tudo na memória.
+    #[test]
+    fn dezesseis_em_pedacos_igual_ao_inteiro() {
+        for (ch, n) in [(1usize, 100_001usize), (2, 36_866), (2, 50)] {
+            let d: Vec<f32> = (0..n * ch).map(|i| ((i * i) as f32 * 0.00013).sin() * 0.7).collect();
+            let m: Vec<f32> = d.chunks_exact(ch).map(|q| q.iter().sum::<f32>() / ch as f32).collect();
+            let h: Vec<f32> = (-24i64..=24)
+                .map(|k| {
+                    let x = k as f64 / 3.0 * std::f64::consts::PI * 0.92;
+                    let s = if k == 0 { 1.0 } else { x.sin() / x };
+                    (s * 0.92 / 3.0 * (0.5 + 0.5 * (std::f64::consts::PI * k as f64 / 25.0).cos())) as f32
+                })
+                .collect();
+            let certo: Vec<f32> = (0..n / 3).map(|i| h.iter().enumerate().map(|(k, h)| h * m.get((i as i64 * 3 + k as i64 - 24) as usize).copied().unwrap_or(0.0)).sum()).collect();
+            assert!(tudo(&d, ch) == certo, "{ch} canais, {n} quadros");
+        }
     }
 
     #[test]
@@ -285,14 +317,14 @@ mod teste {
             let b = std::fs::read(p.path().join(&g.arq)).unwrap();
             let d: Vec<f32> = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect();
             let i = std::time::Instant::now();
-            let so = crate::fala::partes(&crate::fala::palavras(&dezesseis(&d, g.canais)).unwrap());
+            let so = crate::fala::partes(&crate::fala::palavras(&tudo(&d, g.canais)).unwrap());
             let s = i.elapsed().as_secs_f64();
             let (c, comp) = (f.comeco(), f.batida() * f.tempos as f64);
             let so: Vec<(i64, String)> = so.into_iter().map(|(t, n)| (((t * SR - c) / comp + 0.45).ceil() as i64, n)).collect();
             let certo: Vec<(i64, String)> = f.partes.iter().map(|x| (((x.ini as f64 - c) / comp).round() as i64, x.nome.clone())).collect();
             let ok = certo.iter().filter(|x| so.contains(x)).count();
             println!("{} | {ok} de {} | {s:.0} s\n   faltou {:?}\n   a mais {:?}", f.nome, certo.len(), certo.iter().filter(|x| !so.contains(x)).collect::<Vec<_>>(), so.iter().filter(|x| !certo.contains(x)).collect::<Vec<_>>());
-            let (v, nao) = partes(&f, &d, g.canais);
+            let (v, nao) = partes(&f, &tudo(&d, g.canais));
             println!("   JUNTOS ({nao} sem entender): {:?}", v.iter().map(|x| (((x.ini as f64 - c) / comp).round() as i64, x.nome.as_str())).collect::<Vec<_>>());
         }
     }
@@ -304,7 +336,7 @@ mod teste {
         for a in std::env::var("MULTITRACK_GUIAS").unwrap().split(';') {
             let (ch, d) = decodifica(Path::new(a)).unwrap();
             println!("{a}");
-            for (t, n) in falas(&d, ch) {
+            for (t, n) in falas(&tudo(&d, ch)) {
                 println!("  {t:7.2} {n:?}");
             }
         }

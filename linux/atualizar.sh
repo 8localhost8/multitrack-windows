@@ -71,7 +71,7 @@ echo "$soma  $dir/multitrack.deb" | sha256sum -c --status ||
 
 # o apt já traz junto o que faltar no sistema
 instala='export DEBIAN_FRONTEND=noninteractive
-i() { apt-get -o DPkg::Lock::Timeout=120 install -y "$1"; }
+i() { apt-get -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold install -y "$1"; }
 i "$1" || { apt-get update && i "$1"; }'
 if [ "$(id -u)" = 0 ]; then como=()
 elif janela && command -v pkexec >/dev/null; then como=(pkexec)

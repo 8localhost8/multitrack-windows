@@ -1,5 +1,6 @@
 //! Músicas no disco: importar uma pasta de faixas, descobrir o andamento pelo click e salvar.
 
+use crate::cifra::Cifra;
 use crate::motor::{Faixa, Item, Musica, SR};
 use rubato::Resampler;
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,8 @@ pub struct Ficha {
     pub capa: Option<String>,
     #[serde(default)]
     pub letra: Letra,
+    #[serde(default)]
+    pub cifra: Cifra,
     /// o projeto muda de andamento no meio: a grade só vale no trecho principal
     #[serde(default)]
     pub varia: bool,
@@ -238,6 +241,7 @@ impl Ficha {
         self.partes.iter_mut().for_each(|x| g(&mut x.ini));
         self.guias.iter_mut().for_each(|x| g(&mut x.ini));
         self.letra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
+        self.cifra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
         (self.inicio, self.bpm, self.veloc) = (self.inicio * r, bpm, v);
         // música feita do zero pode ser mais comprida que as faixas
         let q = self.faixas.iter().map(|f| f.fim()).max().unwrap_or(0);
@@ -258,7 +262,7 @@ impl Ficha {
         let d = (self.duracao as f64 * self.veloc).round() as i64;
         let novo = if (d - antes).abs() <= 4800 { depois } else { d.max(depois) };
         // nada do que já está marcado fica para fora
-        let marcas = self.partes.iter().map(|x| x.ini).chain(self.guias.iter().map(|x| x.ini)).chain(self.letra.marcas.iter().map(|x| x.ini));
+        let marcas = self.partes.iter().map(|x| x.ini).chain(self.guias.iter().map(|x| x.ini)).chain(self.letra.marcas.iter().map(|x| x.ini)).chain(self.cifra.marcas.iter().map(|x| x.ini));
         let ultima = marcas.max().map_or(0, |q| (q as f64 * self.veloc) as i64 + SR as i64);
         self.duracao = crate::tom::tamanho(novo.max(ultima.min(d)), self.veloc);
     }
@@ -452,26 +456,15 @@ impl Biblioteca {
 
     /// Importa uma pasta. Se o áudio está mais para dentro, cada pasta com áudio é uma música.
     pub fn importa(&self, pasta: &Path, aviso: &(dyn Fn(String) + Sync)) -> R<Vec<Ficha>> {
-        fn procura(p: &Path, fundo: usize, v: &mut Vec<(PathBuf, Vec<PathBuf>)>) {
-            let a = audios(p);
-            if !a.is_empty() {
-                return v.push((p.into(), a));
-            }
-            if fundo > 0 {
-                let mut subs: Vec<_> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|x| x.path()).filter(|p| p.is_dir()).collect();
-                subs.sort();
-                subs.iter().for_each(|s| procura(s, fundo - 1, v));
-            }
-        }
         let mut v = vec![];
-        procura(pasta, 3, &mut v);
+        procura(pasta, 3, true, usize::MAX, &mut v);
         if v.is_empty() {
             return Err("Não achei arquivos de áudio nessa pasta".into());
         }
         v.into_iter().map(|(p, a)| self.importa_uma(&p, a, aviso)).collect()
     }
 
-    fn importa_uma(&self, pasta: &Path, arqs: Vec<PathBuf>, aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
+    pub fn importa_uma(&self, pasta: &Path, arqs: Vec<PathBuf>, aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
         if arqs.len() > crate::motor::GUIA {
             return Err(format!("Essa pasta tem {} faixas. O limite é {}.", arqs.len(), crate::motor::GUIA));
         }
@@ -567,6 +560,7 @@ impl Biblioteca {
             veloc: 1.0,
             capa: None,
             letra: Letra::default(),
+            cifra: Cifra::default(),
             varia: false,
             inicio: 0.0,
             duracao,
@@ -683,6 +677,7 @@ impl Biblioteca {
             veloc: 1.0,
             capa: None,
             letra: Letra::default(),
+            cifra: Cifra::default(),
             varia: false,
             inicio: c.inicio,
             duracao,
@@ -729,6 +724,27 @@ impl Biblioteca {
         }
         grava(&destino.join("musica.json"), &serde_json::to_vec(&f).map_err(e)?)?;
         Ok(f)
+    }
+}
+
+/// Pastas com áudio: cada uma é uma música. Sem `links`, não segue atalhos nem entra em pasta oculta. Para ao passar de `limite`.
+pub fn procura(p: &Path, fundo: usize, links: bool, limite: usize, v: &mut Vec<(PathBuf, Vec<PathBuf>)>) {
+    let a = if links { audios(p) } else { audios(p).into_iter().filter(|x| !x.is_symlink()).collect() };
+    if !a.is_empty() {
+        return v.push((p.into(), a));
+    }
+    if fundo > 0 {
+        let mut subs: Vec<_> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|x| x.path()).filter(|p| p.is_dir()).collect();
+        if !links {
+            subs.retain(|x| !x.is_symlink() && !x.file_name().unwrap_or_default().to_string_lossy().starts_with('.'));
+        }
+        subs.sort();
+        for s in subs {
+            if v.len() > limite {
+                return;
+            }
+            procura(&s, fundo - 1, links, limite, v);
+        }
     }
 }
 
@@ -927,7 +943,7 @@ pub fn grava(p: &Path, b: &[u8]) -> R<()> {
     std::fs::rename(&t, p).map_err(e)
 }
 
-fn e_audio(x: &Path) -> bool {
+pub fn e_audio(x: &Path) -> bool {
     matches!(x.extension().map(|s| s.to_string_lossy().to_lowercase()).as_deref(), Some("wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aif" | "aiff"))
 }
 pub fn audios(p: &Path) -> Vec<PathBuf> {

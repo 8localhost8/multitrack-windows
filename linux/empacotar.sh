@@ -37,6 +37,14 @@ Icon=multitrack
 Categories=AudioVideo;Audio;
 Terminal=false
 FIM
+# só apresenta o Multitrack ao firewall; quem libera é a pessoa, com "sudo ufw allow Multitrack"
+install -Dm644 /dev/stdin "$t/etc/ufw/applications.d/multitrack" <<'FIM'
+[Multitrack]
+title=Multitrack
+description=Controle do Multitrack pelo celular, na rede local
+ports=7373:7382/tcp
+FIM
+install -Dm644 /dev/stdin "$t/DEBIAN/conffiles" <<<"/etc/ufw/applications.d/multitrack"
 install -Dm644 /dev/stdin "$t/DEBIAN/control" <<FIM
 Package: multitrack
 Version: $versao
@@ -44,7 +52,7 @@ Architecture: amd64
 Maintainer: Arthur Almeida <8localhost8@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, libstdc++6, libglib2.0-bin, systemd, x11-xserver-utils, curl, zenity, pkexec | policykit-1
+Depends: libc6 (>= 2.35), libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, libstdc++6, libglib2.0-bin, systemd, x11-xserver-utils, xdg-user-dirs, curl, zenity, pkexec | policykit-1
 Recommends: pipewire-alsa | pulseaudio
 Description: Toca multitracks ao vivo
  Salta entre as partes, fala as guias, troca a letra no Holyrics e

@@ -54,6 +54,32 @@ impl Faixa {
         }
         (a, i16::from_le_bytes([d[i + 2], d[i + 3]]) as f32 * g)
     }
+
+    /// `n` quadros seguidos a partir de `q`: o mesmo que `ler`, um bloco por vez.
+    #[inline]
+    fn ler_bloco(&self, q: i64, n: usize, o: &mut [[f32; 2]; BLOCO]) {
+        let (a, z) = (q - self.desl, q - self.desl + n as i64);
+        let bordas = (self.de > 0 && a < self.de + BORDA) || (self.ate < self.quadros && z > self.ate - BORDA);
+        if a < self.de || z > self.ate || bordas {
+            for (i, x) in o[..n].iter_mut().enumerate() {
+                let (e, d) = self.ler(q + i as i64);
+                *x = [e, d];
+            }
+            return;
+        }
+        const G: f32 = 1.0 / 32768.0;
+        let tam = self.canais * 2;
+        let d = &self.mapa[a as usize * tam..z as usize * tam];
+        if self.canais == 1 {
+            for (x, b) in o.iter_mut().zip(d.chunks_exact(2)) {
+                *x = [i16::from_le_bytes([b[0], b[1]]) as f32 * G; 2];
+            }
+        } else {
+            for (x, b) in o.iter_mut().zip(d.chunks_exact(tam)) {
+                *x = [i16::from_le_bytes([b[0], b[1]]) as f32 * G, i16::from_le_bytes([b[2], b[3]]) as f32 * G];
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -292,6 +318,21 @@ impl Cabeca {
         }
         g
     }
+    /// O `ganho` de `n` amostras seguidas. `None` = nada soa neste bloco.
+    fn ganhos(&self, t: i64, n: usize, seco: bool) -> Option<[f32; BLOCO]> {
+        let z = t + n as i64;
+        if z <= self.t0 || t >= self.acaba() {
+            return None;
+        }
+        let mut g = [1.0; BLOCO];
+        // no meio da parte, longe da entrada e da saída, é sempre 1
+        if t < self.t0 + self.entra || z > self.sai.min(self.corta) {
+            for (i, x) in g[..n].iter_mut().enumerate() {
+                *x = self.ganho(t + i as i64, seco);
+            }
+        }
+        Some(g)
+    }
 }
 
 pub struct Motor {
@@ -336,6 +377,20 @@ pub struct Motor {
 
 fn f(a: &AtomicU32) -> f32 {
     f32::from_bits(a.load(Relaxed))
+}
+
+/// O ponto mais alto, de quatro em quatro quadros para o processador fazer junto.
+#[inline]
+fn pico(d: &[[f32; 2]]) -> f32 {
+    let mut m = [0f32; 8];
+    let mut q = d.chunks_exact(4);
+    for x in &mut q {
+        for (m, v) in m.iter_mut().zip(x.as_flattened()) {
+            let v = v.abs();
+            *m = if v > *m { v } else { *m };
+        }
+    }
+    m.iter().chain(q.remainder().as_flattened()).fold(0f32, |a, v| a.max(v.abs()))
 }
 
 /// Leva o som para um lado. No extremo, os dois lados da gravação saem juntos ali.
@@ -891,6 +946,9 @@ impl Motor {
         let lados = self.lados;
 
         if let Some(m) = self.m.clone() {
+            // a entrada e a saída de cada leitura são as mesmas para todas as faixas: conta uma vez só
+            let leituras = self.cabecas.map(|c| c.and_then(|c| Some((c.q(self.t), c.ganhos(self.t, n, false)?, c.ganhos(self.t, n, true)?))));
+            let mut som = [[0f32; 2]; BLOCO];
             for (c, fx) in m.faixas.iter().enumerate().take(GUIA) {
                 let (g0, g1) = (self.ganhos[c], self.ganhos[c] + (alvo(c) - self.ganhos[c]) * 0.25);
                 self.ganhos[c] = g1;
@@ -899,20 +957,33 @@ impl Motor {
                 }
                 let abafa = if fx.guia { self.abafa } else { (i64::MAX, 0) };
                 let bus = if fx.fones { &mut fones } else { &mut banda };
-                for cab in self.cabecas.iter().flatten() {
-                    for i in 0..n {
-                        let t = self.t + i as i64;
-                        let e = cab.ganho(t, fx.fones || fx.guia);
-                        if e > 0.0 {
-                            let (a, b) = fx.ler(cab.q(t));
-                            let mut g = e * (g0 + (g1 - g0) * i as f32 / n as f32);
+                for (q, cheio, seco) in leituras.iter().flatten() {
+                    let mut g = if fx.fones || fx.guia { *seco } else { *cheio };
+                    for (i, g) in g[..n].iter_mut().enumerate() {
+                        *g *= g0 + (g1 - g0) * i as f32 / n as f32;
+                    }
+                    if self.t + n as i64 > abafa.0 {
+                        for (i, g) in g[..n].iter_mut().enumerate() {
+                            let t = self.t + i as i64;
                             if t > abafa.0 {
-                                g *= if t < abafa.1 { (1.0 - (t - abafa.0) as f32 / 960.0).max(0.0) } else { ((t - abafa.1) as f32 / 480.0).min(1.0) };
+                                *g *= if t < abafa.1 { (1.0 - (t - abafa.0) as f32 / 960.0).max(0.0) } else { ((t - abafa.1) as f32 / 480.0).min(1.0) };
                             }
-                            let (x, y) = vai_para(a * g, b * g, lados[c]);
-                            bus[i][0] += x;
-                            bus[i][1] += y;
-                            picos[c] = picos[c].max((a * g).abs()).max((b * g).abs());
+                        }
+                    }
+                    fx.ler_bloco(*q, n, &mut som);
+                    for (x, g) in som[..n].iter_mut().zip(&g) {
+                        *x = [x[0] * g, x[1] * g];
+                    }
+                    picos[c] = picos[c].max(pico(&som[..n]));
+                    // no meio, `vai_para` não muda nada
+                    if lados[c] == 0.0 {
+                        for (b, x) in bus[..n].iter_mut().zip(&som) {
+                            *b = [b[0] + x[0], b[1] + x[1]];
+                        }
+                    } else {
+                        for (b, x) in bus[..n].iter_mut().zip(&som) {
+                            let (x, y) = vai_para(x[0], x[1], lados[c]);
+                            *b = [b[0] + x, b[1] + y];
                         }
                     }
                 }

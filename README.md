@@ -25,7 +25,9 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones |
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
-| 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
+| 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
+| 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
+| 🎸 **Cifra** | Letra com os acordes em cima, seguindo a música até quando ela salta de parte. Mostra o tom e o capotraste |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
 ## Instalar no Windows
@@ -47,7 +49,7 @@ Para Xubuntu, Ubuntu e parecidos, 22.04 ou mais novo, de 64 bits.
 2. Dê dois cliques em **Instalar Multitrack** e digite a senha do Linux. Ele baixa a versão mais nova daqui e confere o arquivo.
 3. Abra pelo menu, em **Multimídia**.
 
-Para atualizar, use **Atualizar Multitrack**, no mesmo menu. Para remover só o aplicativo: `sudo apt remove multitrack`.
+Para atualizar, feche o programa e use **Atualizar Multitrack**, no mesmo menu. Para remover só o aplicativo: `sudo apt remove multitrack`.
 
 ## Primeiros passos
 
@@ -61,6 +63,16 @@ Para atualizar, use **Atualizar Multitrack**, no mesmo menu. Para remover só o 
 | `Espaço` | Tocar e pausar |
 | `1` a `9` | Saltar para a parte |
 | `R` · `F` · `C` | Repetir · Fade · Click |
+
+## Usar pelo celular
+
+1. No computador, abra **Ajustes** e ligue o controle pela rede.
+2. Com o celular no mesmo Wi-Fi, aponte a câmera para o QR ou digite o endereço que aparece.
+3. Em **+ Música**, escolha as pastas e o repertório. O computador importa sozinho, mesmo se a tela do celular apagar.
+
+O programa usa a primeira porta livre entre 7373 e 7382. Se o celular não abrir a página no Linux, o firewall pode estar ligado: rode `sudo ufw allow Multitrack` uma vez. Rede de visitantes costuma separar os aparelhos: use a mesma rede do computador.
+
+Para a cifra, cole o texto ou abra um arquivo `.txt` ou `.cho`. O programa encaixa os versos nas partes; confira tocando.
 
 > [!WARNING]
 > Versão de teste. Faça um ensaio inteiro antes de usar em culto ou show.
@@ -91,7 +103,10 @@ O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/
 
 ## Privacidade
 
-As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada para fora. O controle pelo celular começa desligado e só funciona com o PIN.
+As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada para fora. O controle pelo celular começa desligado e só atende a rede local.
+
+> [!IMPORTANT]
+> Com o controle ligado, quem estiver no mesmo Wi-Fi pode comandar o programa e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
 
 ## Créditos
 
