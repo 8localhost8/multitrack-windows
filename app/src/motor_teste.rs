@@ -261,7 +261,7 @@ fn click_em_tres_com_silencio_antes() {
             d[i + j] = (j as f32 * fr * 6.2832 / 48000.0).cos() * (-(j as f32) / 300.0).exp() * 0.7;
         }
     }
-    let c = acha_click(&d, 1).unwrap();
+    let c = acha_click(&d).unwrap();
     assert!((c.bpm - 87.5).abs() < 0.01, "{c:?}");
     assert_eq!(c.tempos, 3);
     assert!((c.inicio - (30000.0 + 2.0 * passo)).abs() < 50.0, "{c:?}");
@@ -426,7 +426,7 @@ fn multitrack_de_verdade() {
     let i = f.faixas.iter().position(|x| x.nome.contains("Click")).unwrap();
     let a = b.abre(&f).unwrap();
     let click: Vec<f32> = (0..a[i].quadros.min(48000 * 320)).map(|q| a[i].ler(q).0).collect();
-    let c = acha_click(&click, 1).unwrap();
+    let c = acha_click(&click).unwrap();
     println!("click: {c:?}");
     assert!((c.bpm - f.bpm).abs() < 0.05);
     let d = (c.inicio - f.comeco()).rem_euclid(f.batida());

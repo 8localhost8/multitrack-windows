@@ -1,6 +1,6 @@
 [package]
 name = "multitrack"
-version = "0.7.3"
+version = "0.7.4"
 edition = "2021"
 default-run = "multitrack"
 
@@ -21,13 +21,15 @@ memmap2 = "0.9"
 include_dir = "0.7"
 rtrb = "0.3"
 flate2 = "1"
+sha2 = "0.11"
+libloading = "0.9"
 rustfft = "6"
 base64 = "0.23"
 if-addrs = "0.13"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 
 [features]
 default = ["custom-protocol"]

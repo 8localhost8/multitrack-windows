@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analise;
 mod biblioteca;
 mod escuta;
+mod fala;
 mod holy;
 mod motor;
 mod projeto;
@@ -148,8 +150,17 @@ impl App {
     }
 }
 
+/// Computador fraco: até 2 núcleos ou menos de 3,5 GB de memória. A tela já abre no modo leve.
+fn fraco() -> bool {
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() <= 2) {
+        return true;
+    }
+    let kb = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().next()?.split_whitespace().nth(1)?.parse::<u64>().ok());
+    kb.is_some_and(|k| k < 3_500_000)
+}
+
 fn resumo(f: &Ficha) -> Value {
-    json!({"id": f.id, "nome": f.nome, "tom": f.tom, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len(), "faixas": f.faixas.len()})
+    json!({"id": f.id, "nome": f.nome, "tom": f.tom, "tom_incerto": f.tom_incerto, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len(), "faixas": f.faixas.len()})
 }
 
 fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
@@ -282,6 +293,24 @@ fn refaz(app: &AppHandle, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) 
     a.carrega(&n, faixas.clone(), manter)?;
     *f = n;
     Ok(a.vista(f))
+}
+
+/// Muda dados de uma música, aberta ou não, sem tocar nas faixas.
+fn mexe(app: &AppHandle, id: &str, muda: impl FnOnce(&mut Ficha) -> R<()>) -> R<Value> {
+    let a = app.state::<App>();
+    let aberta = a.aberta.lock().unwrap().as_ref().filter(|x| x.0.id == id).map(|x| x.0.clone());
+    if aberta.is_some() {
+        if a.painel.tocando.load(Relaxed) {
+            return Err("Pare a música antes de mudar isso".into());
+        }
+        refaz(app, id, true, muda)?;
+    } else {
+        let _um = a.importando.try_lock().map_err(|_| "Espere terminar o que já está em andamento")?;
+        let mut f = a.bib.ficha(id)?;
+        muda(&mut f)?;
+        a.bib.salva(&f)?;
+    }
+    a.bib.ficha(id).map(|f| resumo(&f))
 }
 
 fn parada(a: &App) -> R<()> {
@@ -450,11 +479,11 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let a = &*app.state::<App>();
     let local = eu == LOCAL;
-    if !local && matches!(cmd, "importa" | "soma" | "apaga" | "fecha" | "rede" | "holy" | "pacote") {
+    if !local && matches!(cmd, "importa" | "completa" | "capas" | "poe_capa" | "fala" | "soma" | "apaga" | "fecha" | "rede" | "holy" | "pacote") {
         return Err("Isso só dá para fazer no computador".into());
     }
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "importa" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click");
     let r = match cmd {
         "estado" => Ok(estado(a, v["desde"].as_u64().unwrap_or(0), v["ate"].as_u64().unwrap_or(0), eu)),
         "inicio" => {
@@ -475,7 +504,7 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
                 let ids = a.le("culto.json");
                 rep = json!({"atual": 0, "listas": [{"nome": "Culto", "ids": if ids.is_array() { ids } else { json!([]) }}]});
             }
-            Ok(json!({"rev": rev, "versao": env!("CARGO_PKG_VERSION"), "biblioteca": todas.iter().map(resumo).collect::<Vec<_>>(), "repertorios": rep, "ajustes": a.le("ajustes.json"), "pacotes": pacotes(a), "musica": musica, "solos": *a.solos.lock().unwrap(), "holy": holy_info(a)}))
+            Ok(json!({"rev": rev, "versao": env!("CARGO_PKG_VERSION"), "biblioteca": todas.iter().map(resumo).collect::<Vec<_>>(), "repertorios": rep, "ajustes": a.le("ajustes.json"), "pacotes": pacotes(a), "musica": musica, "solos": *a.solos.lock().unwrap(), "holy": holy_info(a), "fraco": fraco()}))
         }
         "salva_repertorios" => grava(&a.arq("repertorios.json"), &serde_json::to_vec(&v["v"]).unwrap()).map(|_| Value::Null),
         "salva_ajustes" => {
@@ -526,14 +555,16 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
             }
             let mut g = a.aberta.lock().unwrap();
             if let Some((f, _)) = g.as_mut().filter(|x| x.0.id == id) {
+                f.tom_incerto &= f.tom == tom;
                 (f.nome, f.tom) = (nome.clone(), tom.clone());
                 if let Some(p) = a.previa.lock().unwrap().as_mut() {
-                    (p.nome, p.tom) = (nome, tom);
+                    (p.nome, p.tom, p.tom_incerto) = (nome, tom, f.tom_incerto);
                 }
                 a.bib.salva(f)?;
                 return { a.avisa_telas(eu); Ok(resumo(f)) };
             }
             let mut f = a.bib.ficha(&id)?;
+            f.tom_incerto &= f.tom == tom;
             (f.nome, f.tom) = (nome, tom);
             a.bib.salva(&f)?;
             Ok(resumo(&f))
@@ -581,7 +612,38 @@ fn executa(app: &AppHandle, cmd: &str, v: Value, eu: &str) -> R<Value> {
                 return Err("Primeiro diga o andamento da música".into());
             }
             let (p, nao) = a.bib.ouve_guia(&f)?;
-            Ok(json!({"partes": p, "nao": nao}))
+            Ok(json!({"partes": p, "nao": nao, "fala": fala::tem()}))
+        }
+        // baixa o reconhecedor de voz, uma vez só
+        "fala" => {
+            let _um = a.importando.try_lock().map_err(|_| "Espere terminar o que já está em andamento")?;
+            let r = fala::instala(&|m| *a.progresso.lock().unwrap() = m);
+            a.progresso.lock().unwrap().clear();
+            r.map(|_| Value::Null)
+        }
+        // acha o que falta na música: tom, partes e capa
+        "completa" => {
+            a.livre(eu)?;
+            let (mut fez, mut guia) = (vec![], false);
+            let r = mexe(app, &le::<String>(&v, "id")?, |f| {
+                fez = a.bib.completa(f)?;
+                guia = f.faixas.iter().any(|x| x.guia.unwrap_or_else(|| biblioteca::e_guia(&x.nome)));
+                Ok(())
+            })?;
+            Ok(json!({"fez": fez, "musica": r, "fala": fala::tem() || !guia}))
+        }
+        "capas" => {
+            use base64::Engine;
+            let v = analise::procura(&le::<String>(&v, "nome")?)?;
+            let mut vistas = std::collections::HashSet::new();
+            let v: Vec<_> = v.into_iter().filter(|d| vistas.insert(d.url.clone())).take(8).collect();
+            let fotos: Vec<_> = std::thread::scope(|s| v.iter().map(|d| s.spawn(|| analise::imagem(&d.url, 200))).collect::<Vec<_>>().into_iter().map(|t| t.join().ok().and_then(|r| r.ok())).collect());
+            Ok(json!(v.iter().zip(fotos).filter_map(|(d, b)| Some(json!({"artista": d.artista, "nome": d.nome, "album": d.album, "url": d.url, "img": format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b?))}))).collect::<Vec<_>>()))
+        }
+        "poe_capa" => {
+            a.livre(eu)?;
+            let b = analise::imagem(&le::<String>(&v, "url")?, 600)?;
+            mexe(app, &le::<String>(&v, "id")?, |f| a.bib.poe_capa(f, &b))
         }
         "capa" => {
             use base64::Engine;
@@ -731,6 +793,12 @@ async fn api_lenta(app: AppHandle, c: String, v: Value) -> R<Value> {
 }
 
 fn main() {
+    // sem placa de vídeo boa, a janela do Linux gastava mais de um núcleo inteiro e faltava processador para o som:
+    // assim ela redesenha só o que mudou
+    #[cfg(target_os = "linux")]
+    if fraco() && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    }
     let mut app = tauri::Builder::default();
     // com biblioteca de teste, pode abrir ao lado do app de verdade
     if std::env::var_os("MULTITRACK_PASTA").is_none() {
@@ -749,6 +817,7 @@ fn main() {
                 None => app.path().document_dir()?.join("Multitrack"),
             };
             let bib = Biblioteca::nova(raiz)?;
+            fala::mora_em(&bib.raiz);
             let minhas = vozes::carrega();
             let usa = std::fs::read(bib.raiz.join("voz.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["usa"].as_str().map(str::to_string)).filter(|n| !n.is_empty() && !n.contains(['/', '\\', ':']) && !n.starts_with('.'));
             let jogo = Arc::new(vozes::com_pacote(&minhas, usa.map(|n| bib.raiz.join("guias").join(n)).as_deref()));

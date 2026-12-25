@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "multitrack"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -2060,6 +2060,7 @@ dependencies = [
  "flate2",
  "if-addrs",
  "include_dir",
+ "libloading",
  "memmap2",
  "qrcode",
  "rtrb",
@@ -2067,6 +2068,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "sha2",
  "symphonia",
  "tauri",
  "tauri-build",

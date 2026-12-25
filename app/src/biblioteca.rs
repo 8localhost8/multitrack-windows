@@ -143,6 +143,9 @@ pub struct Ficha {
     pub id: String,
     pub nome: String,
     pub tom: String,
+    /// tom achado pelo som, mas sem certeza: a tela mostra "?"
+    #[serde(default)]
+    pub tom_incerto: bool,
     /// 0 = ainda não se sabe
     pub bpm: f64,
     pub tempos: i64,
@@ -376,7 +379,8 @@ impl Biblioteca {
         std::thread::scope(|s| {
             // metade do processador, para o som que estiver tocando não sofrer
             let n = std::thread::available_parallelism().map_or(4, |n| n.get());
-            for _ in 0..(n / 2).clamp(2, 5).min(falta.len()) {
+            // cada faixa entra inteira na memória: com 2 núcleos vai uma por vez
+            for _ in 0..(n / 2).clamp(1, 5).min(falta.len()) {
                 s.spawn(|| loop {
                     let Some(x) = falta.get(prox.fetch_add(1, Ordering::Relaxed)) else { break };
                     aviso(format!("Preparando o som: {} de {} faixas", feitas.load(Ordering::Relaxed) + 1, falta.len()));
@@ -409,6 +413,41 @@ impl Biblioteca {
         let n = self.ficha(id)?.capa.filter(|n| !n.contains(['/', '\\', ':'])).ok_or("sem capa")?;
         let b = std::fs::read(self.pasta(id)?.join(&n)).map_err(e)?;
         Ok((if n.ends_with("png") { "image/png" } else if n.ends_with("webp") { "image/webp" } else { "image/jpeg" }.into(), b))
+    }
+
+    /// Guarda a imagem como capa da música. Quem chama grava a ficha.
+    pub fn poe_capa(&self, f: &mut Ficha, b: &[u8]) -> R<()> {
+        grava(&self.pasta(&f.id)?.join("capa.jpg"), b)?;
+        f.capa = Some("capa.jpg".into());
+        Ok(())
+    }
+    /// Procura o que falta na música: (tom, partes e capa).
+    pub fn completa(&self, f: &mut Ficha) -> R<Vec<&'static str>> {
+        let p = self.pasta(&f.id)?;
+        let mut fez = vec![];
+        if f.tom.is_empty() {
+            if let Some((t, duvida)) = crate::analise::tom(&p, f) {
+                (f.tom, f.tom_incerto) = (t, duvida);
+                fez.push("tom");
+            }
+        }
+        if f.partes.is_empty() && f.bpm > 0.0 {
+            if let Some((v, _)) = ouve(&p, f).filter(|x| !x.0.is_empty()) {
+                f.partes = v;
+                fez.push("partes");
+            }
+        }
+        if f.capa.is_none() && self.acha_disco(f).is_ok_and(|x| x) {
+            fez.push("capa");
+        }
+        Ok(fez)
+    }
+    /// Capa pela internet, só quando não há dúvida de que é desta música.
+    pub fn acha_disco(&self, f: &mut Ficha) -> R<bool> {
+        let v = crate::analise::procura(&crate::analise::busca(&f.nome))?;
+        let Some(d) = crate::analise::certo(&f.nome, f.duracao as f64 * f.veloc / crate::motor::SR, &v) else { return Ok(false) };
+        self.poe_capa(f, &crate::analise::imagem(&d.url, 600)?)?;
+        Ok(true)
     }
 
     /// Importa uma pasta. Se o áudio está mais para dentro, cada pasta com áudio é uma música.
@@ -447,6 +486,14 @@ impl Biblioteca {
                 std::fs::remove_dir_all(&certo).map_err(e)?; // conferido por so_resto
             }
             std::fs::rename(&destino, certo).map_err(e)?;
+            let mut f = f;
+            if f.capa.is_none() && !cfg!(test) {
+                aviso(format!("{}: procurando a capa", f.nome));
+                // sem internet fica sem capa, e tudo bem
+                if self.acha_disco(&mut f).is_ok_and(|x| x) {
+                    self.salva(&f)?;
+                }
+            }
             Ok(f)
         });
         if r.is_err() {
@@ -467,7 +514,7 @@ impl Biblioteca {
         Ok(id)
     }
 
-    /// Manda a música para a Lixeira do Windows. Os áudios de onde ela veio não são mexidos.
+    /// Manda a música para a Lixeira do sistema. Os áudios de onde ela veio não são mexidos.
     pub fn apaga(&self, id: &str) -> R<()> {
         let p = self.pasta(id)?;
         if !p.join("musica.json").is_file() {
@@ -512,6 +559,7 @@ impl Biblioteca {
             id: self.id_livre(&nome)?,
             nome,
             tom: tom.into(),
+            tom_incerto: false,
             bpm,
             tempos,
             den: if den == 8 { 8 } else { 4 },
@@ -627,6 +675,7 @@ impl Biblioteca {
             id: id.into(),
             nome: nome.clone(),
             tom: pistas.tom.clone(),
+            tom_incerto: false,
             bpm: c.bpm,
             tempos: c.tempos,
             den: 4,
@@ -666,6 +715,12 @@ impl Biblioteca {
                 f.partes = p;
             }
         }
+        if f.tom.is_empty() {
+            aviso(format!("{nome}: ouvindo o tom"));
+            if let Some((t, duvida)) = crate::analise::tom(destino, &f) {
+                (f.tom, f.tom_incerto) = (t, duvida);
+            }
+        }
         if let Some(c) = capa {
             let n = format!("capa.{}", c.extension().unwrap_or_default().to_string_lossy().to_lowercase());
             if std::fs::copy(&c, destino.join(&n)).is_ok() {
@@ -681,8 +736,10 @@ impl Biblioteca {
 fn converte_faixas(destino: &Path, ja: usize, nome: &str, arqs: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<Vec<(FaixaInfo, Vec<f32>, Option<Click>)>> {
     let (prox, feitas) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let saida = Mutex::new(vec![]);
+    // metade do processador, até três faixas por vez
+    let juntas = std::thread::available_parallelism().map_or(3, |n| (n.get() / 2).clamp(1, 3));
     std::thread::scope(|s| {
-        for _ in 0..3.min(arqs.len()) {
+        for _ in 0..juntas.min(arqs.len()) {
             s.spawn(|| loop {
                 let i = prox.fetch_add(1, Ordering::Relaxed);
                 let Some(a) = arqs.get(i) else { break };
@@ -769,7 +826,9 @@ fn lixeira(p: &Path) -> R<()> {
 }
 #[cfg(not(windows))]
 fn lixeira(p: &Path) -> R<()> {
-    std::fs::remove_dir_all(p).map_err(e)
+    // nunca apaga de vez: a tela promete a Lixeira
+    let r = std::process::Command::new("gio").arg("trash").arg("--").arg(p).output().map_err(|x| format!("Não consegui usar a Lixeira: {x}"))?;
+    if !r.status.success() || p.exists() { Err(format!("Não consegui mandar para a Lixeira: {}", String::from_utf8_lossy(&r.stderr).trim())) } else { Ok(()) }
 }
 
 fn so_resto(p: &Path) -> bool {
@@ -893,7 +952,7 @@ pub fn e_guia(n: &str) -> bool {
 }
 
 /// Faixa sem nota definida: mudar o tom só estragaria.
-fn sem_nota(n: &str) -> bool {
+pub fn sem_nota(n: &str) -> bool {
     let n = crate::projeto::sem_acento(n);
     e_click(&n) || e_guia(&n) || n.split(|c: char| !c.is_alphanumeric()).any(|p| ["bat", "bateria", "drum", "drums", "perc", "percussao", "percussion", "kick", "bumbo", "snare", "caixa", "hat", "hats", "hihat", "chimbal", "tom", "toms", "tons", "overhead", "overheads", "oh", "cymbal", "cymbals", "pratos", "shaker", "claps", "clap", "palmas"].contains(&p.trim_end_matches(|c: char| c.is_ascii_digit())))
 }
@@ -902,41 +961,104 @@ fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Opti
     let cru = a.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let limpo = cru.trim_start_matches(|c: char| c.is_ascii_digit() || " .-_".contains(c)).trim();
     let nome = if limpo.is_empty() { cru.clone() } else { limpo.to_string() };
-    let (mut canais, mut d) = decodifica(a)?;
-    // estéreo com os dois lados iguais vira mono: metade do disco e do trabalho
-    if canais == 2 && d.chunks_exact(2).all(|q| (q[0] - q[1]).abs() < 2e-5) {
-        d = d.chunks_exact(2).map(|q| q[0]).collect();
-        canais = 1;
-    }
-    let picos = d.chunks(2400 * canais).map(|c| c.iter().fold(0f32, |m, v| m.max(v.abs()))).collect();
-    let (click, guia) = (e_click(&nome), e_guia(&nome));
-    let achado = click.then(|| acha_click(&d, canais)).flatten();
+    let (e_click, guia) = (e_click(&nome), e_guia(&nome));
     let arq = format!("{:02}.pcm", i + 1);
-    let mut w = BufWriter::with_capacity(1 << 20, File::create(destino.join(&arq)).map_err(e)?);
-    for v in &d {
-        w.write_all(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).map_err(e)?;
+    let caminho = destino.join(&arq);
+    let mut w = BufWriter::with_capacity(1 << 18, File::create(&caminho).map_err(e)?);
+    // em pedaços: a faixa inteira na memória não cabe em computador fraco
+    let (mut iguais, mut picos, mut pico, mut no_pico, mut total) = (true, Vec::<f32>::new(), 0f32, 0usize, 0usize);
+    let mut mono = vec![]; // só a faixa de click precisa ser olhada inteira
+    let mut canais = decodifica_em(a, &mut |ch, d| {
+        for q in d.chunks_exact(ch) {
+            iguais &= ch == 2 && (q[0] - q[1]).abs() < 2e-5;
+            for v in q {
+                pico = pico.max(v.abs());
+                w.write_all(&quantiza(*v)).map_err(e)?;
+            }
+            no_pico += 1;
+            if no_pico == 2400 {
+                picos.push(std::mem::take(&mut pico));
+                no_pico = 0;
+            }
+        }
+        if e_click {
+            mono.extend(d.chunks_exact(ch).map(|q| q[0]));
+        }
+        total += d.len() / ch;
+        Ok(())
+    })?;
+    if no_pico > 0 {
+        picos.push(pico);
     }
     w.flush().map_err(e)?;
+    drop(w);
+    // estéreo com os dois lados iguais vira mono: metade do disco e do trabalho
+    if canais == 2 && iguais && total > 0 {
+        so_esquerda(&caminho)?;
+        canais = 1;
+    }
+    let achado = if e_click { acha_click(&mono) } else { None };
     let nome = if guia { "Guia".into() } else { nome };
-    let info = FaixaInfo { nome, arq, canais, quadros: (d.len() / canais) as i64, fones: click || guia, vol: 0.8, ganho: 0.0, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
+    let info = FaixaInfo { nome, arq, canais, quadros: total as i64, fones: e_click || guia, vol: 0.8, ganho: 0.0, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
     Ok((info, picos, achado))
 }
 
-/// Lê qualquer formato e entrega em 48 kHz, 1 ou 2 canais entrelaçados.
+fn quantiza(v: f32) -> [u8; 2] {
+    ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()
+}
+
+/// Regrava um arquivo estéreo só com o lado esquerdo.
+fn so_esquerda(p: &Path) -> R<()> {
+    use std::io::Read;
+    let t = p.with_extension("mono");
+    let mut le = File::open(p).map_err(e)?;
+    let mut w = BufWriter::with_capacity(1 << 18, File::create(&t).map_err(e)?);
+    let mut falta = le.metadata().map_err(e)?.len() as usize;
+    let mut b = vec![0u8; 1 << 18];
+    while falta > 0 {
+        let n = falta.min(b.len());
+        le.read_exact(&mut b[..n]).map_err(e)?;
+        for q in b[..n].chunks_exact(4) {
+            w.write_all(&q[..2]).map_err(e)?;
+        }
+        falta -= n;
+    }
+    w.flush().map_err(e)?;
+    drop((w, le));
+    std::fs::rename(&t, p).map_err(e)
+}
+
+/// Quem recebe o som em pedaços: (canais, amostras entrelaçadas em 48 kHz).
+type Recebe<'a> = &'a mut dyn FnMut(usize, &[f32]) -> R<()>;
+
+/// Lê qualquer formato e entrega inteiro em 48 kHz, 1 ou 2 canais entrelaçados.
 pub fn decodifica(a: &Path) -> R<(usize, Vec<f32>)> {
+    let mut o = vec![];
+    let ch = decodifica_em(a, &mut |_, d| {
+        o.extend_from_slice(d);
+        Ok(())
+    })?;
+    Ok((ch, o))
+}
+
+/// O mesmo, em pedaços.
+fn decodifica_em(a: &Path, sai: Recebe) -> R<usize> {
     let mut h = Hint::new();
     if let Some(x) = a.extension() {
         h.with_extension(&x.to_string_lossy());
     }
     let mss = MediaSourceStream::new(Box::new(File::open(a).map_err(e)?), Default::default());
-    let (ch, mut d) = decodifica_fluxo(mss, h)?;
     // M4A traz um começo de enchimento que não faz parte da música (uns 23 ms)
+    let mut pula = 0;
     if a.extension().is_some_and(|x| x.eq_ignore_ascii_case("m4a")) {
         let s = std::fs::read(a).ok().and_then(|b| sobra_m4a(&b)).unwrap_or(0.0);
-        let n = ((s * SR).round() as usize * ch).min(d.len());
-        d.drain(..n);
+        pula = (s * SR).round() as usize;
     }
-    Ok((ch, d))
+    fluxo_em(mss, h, &mut |ch, d| {
+        let n = pula.min(d.len() / ch);
+        pula -= n;
+        sai(ch, &d[n * ch..])
+    })
 }
 
 /// Partes de dentro de um bloco MP4: (tipo, conteúdo).
@@ -986,12 +1108,22 @@ fn sobra_m4a(b: &[u8]) -> Option<f64> {
 }
 
 pub fn decodifica_fluxo(mss: MediaSourceStream, h: Hint) -> R<(usize, Vec<f32>)> {
+    let mut o = vec![];
+    let ch = fluxo_em(mss, h, &mut |_, d| {
+        o.extend_from_slice(d);
+        Ok(())
+    })?;
+    Ok((ch, o))
+}
+
+fn fluxo_em(mss: MediaSourceStream, h: Hint, sai: Recebe) -> R<usize> {
     let fo = FormatOptions { enable_gapless: true, ..Default::default() };
     let mut fmt = symphonia::default::get_probe().format(&h, mss, &fo, &MetadataOptions::default()).map_err(e)?.format;
     let tr = fmt.default_track().ok_or("sem áudio")?;
     let id = tr.id;
     let mut dec = symphonia::default::get_codecs().make(&tr.codec_params, &DecoderOptions::default()).map_err(e)?;
     let (mut o, mut sr, mut ch) = (Vec::<f32>::new(), 0u32, 1usize);
+    let mut rea = None;
     loop {
         let pk = match fmt.next_packet() {
             Ok(p) => p,
@@ -1011,47 +1143,89 @@ pub fn decodifica_fluxo(mss: MediaSourceStream, h: Hint) -> R<(usize, Vec<f32>)>
         if sr == 0 {
             sr = spec.rate;
             ch = c.min(2);
+            if sr as f64 != SR {
+                rea = Some(Reamostra::novo(sr as usize, ch)?);
+            }
         }
         let mut sb = SampleBuffer::<f32>::new(b.capacity() as u64, spec);
         sb.copy_interleaved_ref(b);
+        o.clear();
         for q in sb.samples().chunks_exact(c) {
-            o.extend_from_slice(&q[..ch]);
+            // arquivo que passa de estéreo para mono no meio repete o lado que tem
+            o.extend((0..ch).map(|i| q[i.min(c - 1)]));
+        }
+        match &mut rea {
+            Some(r) => r.poe(&o, sai)?,
+            None => sai(ch, &o)?,
         }
     }
     if sr == 0 {
         return Err("arquivo vazio ou formato não suportado".into());
     }
-    if sr as f64 != SR {
-        o = reamostra(&o, ch, sr as usize)?;
+    if let Some(r) = rea {
+        r.fim(sai)?;
     }
-    Ok((ch, o))
+    Ok(ch)
 }
 
-fn reamostra(d: &[f32], ch: usize, de: usize) -> R<Vec<f32>> {
-    let total = d.len() / ch;
-    let quer = (total as f64 * SR / de as f64).round() as usize;
-    let mut r = rubato::FftFixedIn::<f32>::new(de, SR as usize, 2048, 2, ch).map_err(e)?;
-    let atraso = r.output_delay();
-    let mut o = Vec::with_capacity((quer + atraso + 8192) * ch);
-    let mut ent = vec![vec![0f32; 2048]; ch];
-    let mut p = 0;
-    while o.len() / ch < quer + atraso {
-        for i in 0..2048 {
-            for (c, x) in ent.iter_mut().enumerate() {
-                x[i] = d.get((p + i) * ch + c).copied().unwrap_or(0.0);
-            }
-        }
-        p += 2048;
-        let s = r.process(&ent, None).map_err(e)?;
-        for i in 0..s[0].len() {
-            for x in &s {
-                o.push(x[i]);
-            }
-        }
+/// Leva o som para 48 kHz conforme ele chega.
+struct Reamostra {
+    r: rubato::FftFixedIn<f32>,
+    ch: usize,
+    de: usize,
+    ent: Vec<Vec<f32>>,
+    /// quadros já postos em `ent`
+    n: usize,
+    /// quadros recebidos, entregues, e os do atraso do filtro que ainda faltam jogar fora
+    veio: usize,
+    foi: usize,
+    pula: usize,
+    o: Vec<f32>,
+}
+impl Reamostra {
+    const BLOCO: usize = 2048;
+    fn novo(de: usize, ch: usize) -> R<Self> {
+        let r = rubato::FftFixedIn::<f32>::new(de, SR as usize, Self::BLOCO, 2, ch).map_err(e)?;
+        Ok(Self { pula: r.output_delay(), r, ch, de, ent: vec![vec![0f32; Self::BLOCO]; ch], n: 0, veio: 0, foi: 0, o: vec![] })
     }
-    o.drain(..atraso * ch);
-    o.truncate(quer * ch);
-    Ok(o)
+    fn poe(&mut self, d: &[f32], sai: Recebe) -> R<()> {
+        for q in d.chunks_exact(self.ch) {
+            for (x, v) in self.ent.iter_mut().zip(q) {
+                x[self.n] = *v;
+            }
+            self.n += 1;
+            self.veio += 1;
+            if self.n == Self::BLOCO {
+                self.bloco(usize::MAX, sai)?;
+            }
+        }
+        Ok(())
+    }
+    /// Converte o bloco cheio e entrega, sem passar de `ate` quadros no total.
+    fn bloco(&mut self, ate: usize, sai: Recebe) -> R<()> {
+        self.n = 0;
+        let s = self.r.process(&self.ent, None).map_err(e)?;
+        let fim = s[0].len();
+        let ini = self.pula.min(fim);
+        self.pula -= ini;
+        let fim = fim.min(ini.saturating_add(ate - self.foi));
+        self.o.clear();
+        for i in ini..fim {
+            self.o.extend(s.iter().map(|x| x[i]));
+        }
+        self.foi += fim - ini;
+        sai(self.ch, &self.o)
+    }
+    fn fim(mut self, sai: Recebe) -> R<()> {
+        let quer = (self.veio as f64 * SR / self.de as f64).round() as usize;
+        while self.foi < quer {
+            // completa com silêncio até sair tudo o que ficou no filtro
+            let n = self.n;
+            self.ent.iter_mut().for_each(|x| x[n..].fill(0.0));
+            self.bloco(quer, sai)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1085,10 +1259,9 @@ pub fn ataques(mono: &[f32]) -> Option<Vec<usize>> {
 }
 
 /// Descobre andamento, compasso e primeiro tempo pelos ataques da faixa de click.
-pub fn acha_click(d: &[f32], ch: usize) -> Option<Click> {
-    let mono: Vec<f32> = d.chunks_exact(ch).map(|q| q[0]).collect();
+pub fn acha_click(mono: &[f32]) -> Option<Click> {
     let mx = mono.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let on = ataques(&mono)?;
+    let on = ataques(mono)?;
     let mut iv: Vec<f64> = on.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     iv.sort_by(f64::total_cmp);
     let med = iv[iv.len() / 2];
@@ -1179,5 +1352,52 @@ mod teste {
         assert_eq!(sobra_m4a(&m4a(&[], it)), Some(2112.0 / 44100.0));
         assert_eq!(sobra_m4a(&m4a(&[], &[])), None);
         assert_eq!(sobra_m4a(b"\0\0\0\x04lixo"), None);
+    }
+    /// Importar em pedaços tem que dar o mesmo som que converter tudo de uma vez.
+    #[test]
+    fn reamostra_em_pedacos_igual_ao_inteiro() {
+        for (de, total, ch) in [(44100usize, 100_001usize, 2usize), (44100, 2048, 1), (96000, 50_000, 2), (22050, 700, 1)] {
+            let d: Vec<f32> = (0..total * ch).map(|i| ((i * i) as f32 * 0.00013).sin() * 0.7).collect();
+            let quer = (total as f64 * SR / de as f64).round() as usize;
+            let mut r = rubato::FftFixedIn::<f32>::new(de, SR as usize, 2048, 2, ch).unwrap();
+            let atraso = r.output_delay();
+            let (mut certo, mut p) = (vec![], 0);
+            while certo.len() / ch < quer + atraso {
+                let ent: Vec<Vec<f32>> = (0..ch).map(|c| (0..2048).map(|i| d.get((p + i) * ch + c).copied().unwrap_or(0.0)).collect()).collect();
+                p += 2048;
+                let s = r.process(&ent, None).unwrap();
+                (0..s[0].len()).for_each(|i| certo.extend(s.iter().map(|x| x[i])));
+            }
+            certo.drain(..atraso * ch);
+            certo.truncate(quer * ch);
+            let mut o = vec![];
+            let mut sai = |_: usize, x: &[f32]| { o.extend_from_slice(x); Ok(()) };
+            let mut x = Reamostra::novo(de, ch).unwrap();
+            for q in d.chunks(577 * ch) {
+                x.poe(q, &mut sai).unwrap();
+            }
+            x.fim(&mut sai).unwrap();
+            assert_eq!(o.len(), certo.len(), "{de} {total}");
+            assert!(o == certo, "{de} {total}: o som mudou");
+        }
+    }
+    #[test]
+    fn estereo_igual_vira_mono_no_disco() {
+        let p = std::env::temp_dir().join(format!("multitrack-mono-{}.pcm", std::process::id()));
+        let n = 170_001;
+        std::fs::write(&p, (0..n).flat_map(|i| [(i as i16).to_le_bytes(), 7i16.to_le_bytes()].concat()).collect::<Vec<u8>>()).unwrap();
+        so_esquerda(&p).unwrap();
+        let b = std::fs::read(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert!(b == (0..n).flat_map(|i| (i as i16).to_le_bytes()).collect::<Vec<u8>>());
+    }
+    /// Importa a pasta MULTITRACK_DE para MULTITRACK_PARA, para comparar versões e medir a memória.
+    #[test]
+    #[ignore]
+    fn importa_de_verdade() {
+        let v = |n: &str| PathBuf::from(std::env::var_os(n).expect(n));
+        let ini = std::time::Instant::now();
+        let f = Biblioteca::nova(v("MULTITRACK_PARA")).unwrap().importa(&v("MULTITRACK_DE"), &|_| {}).unwrap();
+        println!("{} faixas em {:.1} s, {} BPM, {} partes", f[0].faixas.len(), ini.elapsed().as_secs_f64(), f[0].bpm, f[0].partes.len());
     }
 }

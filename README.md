@@ -84,4 +84,4 @@ As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa 
 
 ## Créditos
 
-Tom e velocidade: [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT). Janela: [Tauri](https://tauri.app). Este projeto não tem ligação com Ableton, Holyrics nem com lojas de multitracks. Use músicas que você tem direito de tocar.
+Tom e velocidade: [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT). Janela: [Tauri](https://tauri.app). Voz da guia (opcional, baixada só se você pedir): [Vosk](https://alphacephei.com/vosk/) (Apache 2.0). Este projeto não tem ligação com Ableton, Holyrics nem com lojas de multitracks. Use músicas que você tem direito de tocar.

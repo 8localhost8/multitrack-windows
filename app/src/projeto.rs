@@ -284,7 +284,11 @@ pub fn da_pasta(p: &Path) -> DoNome {
             _ => break,
         }
     }
-    let n = if generica(&texto(q)) { primeiro } else { texto(q) };
+    let mut n = if generica(&texto(q)) { primeiro } else { texto(q) };
+    // "fulano - pode" dentro de "fulano - pode morar aqui": a de fora tem o nome inteiro
+    if let Some(a) = q.parent().map(texto).filter(|a| a.len() > n.len() && n.len() > 5 && a.starts_with(&n)) {
+        n = a;
+    }
     let r = do_texto(&n);
     if r.nome.is_empty() { DoNome { nome: if n.is_empty() { "Música".into() } else { n }, ..r } } else { r }
 }
@@ -351,6 +355,7 @@ mod teste {
         assert_eq!(v("Ousado Amor (F#m)"), ("Ousado Amor".into(), "Gbm".into(), None));
         assert_eq!(da_pasta(Path::new("C:/x/Grande És Tu - G/MultiTracks")).nome, "Grande És Tu");
         assert_eq!(da_pasta(Path::new("C:/x/vs")).nome, "vs");
+        assert_eq!(da_pasta(Path::new("C:/x/fulano - pode morar/fulano - pode")).nome, "fulano - pode morar");
         assert_eq!(da_pasta(Path::new("C:/Downloads/Stems")).nome, "Stems");
         for (a, b) in [("Verse 1", "Verso 1"), ("Pre Chorus", "Pré-refrão"), ("Pre-Chorus 2", "Pré-refrão 2"), ("Chorus 1", "Refrão 1"), ("Refrain", "Refrão"), ("Turnaround", "Interlúdio"), ("Ending", "Final"), ("Refrão 2", "Refrão 2"), ("Bridge 1b", "Ponte 1"), ("Final Chorus", "Refrão final"), ("Rap", "Rap"), ("Intro 2", "Intro")] {
             assert_eq!(traduz(a).as_deref(), Some(b), "{a}");

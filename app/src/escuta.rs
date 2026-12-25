@@ -167,6 +167,23 @@ pub fn falas(d: &[f32], ch: usize) -> Vec<(f64, Option<String>)> {
     }
     v
 }
+/// Junta o que o reconhecedor de fala entendeu, sem repetir o que o dicionário já sabia.
+fn soma_faladas(v: &mut Vec<(f64, Option<String>)>, novas: &[(f64, String)]) {
+    let sabia: Vec<(f64, bool)> = v.iter().filter_map(|(t, n)| n.as_ref().map(|n| (*t, n.is_empty()))).collect();
+    let base = |n: &str| n.trim_end_matches(|c: char| c == ' ' || c.is_ascii_digit()).to_string();
+    for (t, n) in novas {
+        // "Verso, 1, 2, 3, 4": a parte entra depois da contagem, não depois do nome
+        if let Some(x) = v.iter_mut().find(|x| (1.5..5.0).contains(&(t - x.0)) && x.1.as_ref().is_some_and(|y| base(y) == base(n))) {
+            x.0 = *t;
+            continue;
+        }
+        if !sabia.iter().any(|(s, nada)| (s - t).abs() < if *nada { 0.3 } else { 4.0 }) {
+            v.retain(|(s, x)| x.is_some() || !(-0.3..2.5).contains(&(t - s)));
+            v.push((*t, Some(n.clone())));
+        }
+    }
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+}
 /// Partes pela guia. Cada fala vem antes do compasso em que a parte entra.
 pub fn partes(f: &Ficha, d: &[f32], ch: usize) -> (Vec<Parte>, usize) {
     let (c, comp) = (f.comeco(), f.batida() * f.tempos as f64);
@@ -175,7 +192,14 @@ pub fn partes(f: &Ficha, d: &[f32], ch: usize) -> (Vec<Parte>, usize) {
     if comp <= 0.0 {
         return (v, 0);
     }
-    for (t, nome) in falas(d, ch) {
+    let mut ditas = falas(d, ch);
+    // voz que o dicionário não conhece: o reconhecedor de fala, se foi baixado, completa
+    if ditas.iter().any(|x| x.1.is_none()) && crate::fala::tem() {
+        if let Ok(p) = crate::fala::palavras(&dezesseis(d, ch)) {
+            soma_faladas(&mut ditas, &crate::fala::partes(&p));
+        }
+    }
+    for (t, nome) in ditas {
         let Some(nome) = nome else {
             nao += 1;
             continue;
@@ -237,6 +261,40 @@ mod teste {
             o.extend(s.iter().flatten().map(|x| (x * 16.0).round() as i8 as u8));
         }
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/guias.bin"), o).unwrap();
+    }
+
+    #[test]
+    fn fala_completa_o_dicionario() {
+        let d = |t: f64, n: Option<&str>| (t, n.map(str::to_string));
+        let mut v = vec![d(4.0, Some("Verso 1")), d(20.0, None), d(30.0, Some("Ponte 2"))];
+        soma_faladas(&mut v, &[(8.0, "Verso".into()), (20.3, "Refrão".into()), (30.1, "Ponte".into())]);
+        assert_eq!(v, vec![d(8.0, Some("Verso 1")), d(20.3, Some("Refrão")), d(30.0, Some("Ponte 2"))]);
+    }
+
+    /// Compara as partes de cada música de MULTITRACK_BIB com o que só o reconhecedor de fala entende.
+    #[test]
+    #[ignore]
+    fn fala_de_verdade() {
+        for p in std::fs::read_dir(std::env::var("MULTITRACK_BIB").unwrap()).unwrap().flatten() {
+            let Ok(b) = std::fs::read(p.path().join("musica.json")) else { continue };
+            let f: Ficha = serde_json::from_slice(&b).unwrap();
+            if std::env::var("MULTITRACK_SO").is_ok_and(|x| !f.nome.contains(&x)) {
+                continue;
+            }
+            let Some(g) = f.faixas.iter().find(|x| x.guia == Some(true)) else { continue };
+            let b = std::fs::read(p.path().join(&g.arq)).unwrap();
+            let d: Vec<f32> = b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect();
+            let i = std::time::Instant::now();
+            let so = crate::fala::partes(&crate::fala::palavras(&dezesseis(&d, g.canais)).unwrap());
+            let s = i.elapsed().as_secs_f64();
+            let (c, comp) = (f.comeco(), f.batida() * f.tempos as f64);
+            let so: Vec<(i64, String)> = so.into_iter().map(|(t, n)| (((t * SR - c) / comp + 0.45).ceil() as i64, n)).collect();
+            let certo: Vec<(i64, String)> = f.partes.iter().map(|x| (((x.ini as f64 - c) / comp).round() as i64, x.nome.clone())).collect();
+            let ok = certo.iter().filter(|x| so.contains(x)).count();
+            println!("{} | {ok} de {} | {s:.0} s\n   faltou {:?}\n   a mais {:?}", f.nome, certo.len(), certo.iter().filter(|x| !so.contains(x)).collect::<Vec<_>>(), so.iter().filter(|x| !certo.contains(x)).collect::<Vec<_>>());
+            let (v, nao) = partes(&f, &d, g.canais);
+            println!("   JUNTOS ({nao} sem entender): {:?}", v.iter().map(|x| (((x.ini as f64 - c) / comp).round() as i64, x.nome.as_str())).collect::<Vec<_>>());
+        }
     }
 
     /// Mostra o que a escuta acha em arquivos de guia (MULTITRACK_GUIAS, separados por ;).
