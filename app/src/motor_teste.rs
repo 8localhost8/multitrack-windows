@@ -16,12 +16,33 @@ fn vozes() -> (Arc<Vec<Vec<f32>>>, Vec<String>) {
     .clone()
 }
 
+type Pronta = Option<(Ficha, Arc<Vec<Faixa>>)>;
+static PRONTA: std::sync::Mutex<Pronta> = std::sync::Mutex::new(None);
+fn provisoria() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("multitrack-teste-{}", std::process::id()))
+}
+/// Roda quando os testes acabam: solta os arquivos e apaga a pasta, que tem mais de 200 MB.
+extern "C" fn limpa() {
+    drop(PRONTA.lock().map(|mut g| g.take()));
+    let _ = std::fs::remove_dir_all(provisoria());
+}
+extern "C" {
+    fn atexit(f: extern "C" fn()) -> i32;
+}
+
 /// Importa a música de teste uma vez, numa pasta temporária.
 fn ficha() -> (Ficha, Arc<Vec<Faixa>>) {
-    static F: OnceLock<(Ficha, Arc<Vec<Faixa>>)> = OnceLock::new();
-    F.get_or_init(|| {
-        let raiz = std::env::temp_dir().join(format!("multitrack-teste-{}", std::process::id()));
-        let b = Biblioteca::nova(raiz).unwrap();
+    let mut g = PRONTA.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(|| {
+        // com teste que falhou, o processo sai sem limpar: a próxima rodada limpa por ele
+        for x in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+            let velha = x.metadata().ok().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|t| t.as_secs() > 3600);
+            if velha && x.file_name().to_string_lossy().starts_with("multitrack-teste-") {
+                let _ = std::fs::remove_dir_all(x.path());
+            }
+        }
+        unsafe { atexit(limpa) };
+        let b = Biblioteca::nova(provisoria()).unwrap();
         let mut f = b.importa(&dir("../teste-rivais/musica-teste"), &|_| {}).unwrap().remove(0);
         for (n, c) in [("Intro", 1), ("Verso 1", 5), ("Refrão", 21), ("Verso 2", 29), ("Refrão", 45), ("Ponte", 53), ("Refrão", 69), ("Final", 85)] {
             f.partes.push(Parte { nome: n.into(), ini: (c - 1) * 96000 });

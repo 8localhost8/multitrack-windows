@@ -7,14 +7,22 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-type Chama = Arc<dyn Fn(&str, Value, &str) -> R<Value> + Send + Sync>;
+/// O que a rede entrega para o programa.
+#[derive(Clone)]
+pub struct Atende {
+    /// comando, dados e quem pediu
+    pub chama: Arc<dyn Fn(&str, Value, &str) -> R<Value> + Send + Sync>,
+    /// o PDF das cifras, em pedaços, com o nome dele
+    pub envia: Arc<dyn Fn(&mut dyn Read, &str) -> R<Value> + Send + Sync>,
+}
 
 #[derive(Default)]
 pub struct Rede {
     pub porta: Mutex<u16>,
-    ligada: Mutex<Option<Arc<AtomicBool>>>,
+    aberta: AtomicBool,
+    pub erro: Mutex<String>,
 }
 
 const TELA: [(&str, &str, &[u8]); 4] = [
@@ -24,22 +32,42 @@ const TELA: [(&str, &str, &[u8]); 4] = [
     ("/icone.png", "image/png", include_bytes!("../icons/icon.png")),
 ];
 
+/// Pasta própria: é um teste, ao lado do programa de verdade.
+pub fn de_teste() -> bool {
+    std::env::var_os("MULTITRACK_PASTA").is_some()
+}
+
 /// Conexões ao mesmo tempo, no total e por aparelho.
 const TOTAL: usize = 64;
 const POR_IP: usize = 16;
 
 /// Rede local, este computador ou Tailscale. O resto da internet nem é atendido.
-fn de_casa(ip: IpAddr) -> bool {
+pub fn de_casa(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(x) => x.is_loopback() || x.is_private() || x.is_link_local() || (x.octets()[0] == 100 && x.octets()[1] & 0xc0 == 64),
         IpAddr::V6(x) => x.is_loopback() || x.segments()[0] & 0xfe00 == 0xfc00 || x.segments()[0] & 0xffc0 == 0xfe80,
     }
 }
 
-/// `Host` com nome pode ser um site apontando para cá: só vale número de IP ou localhost.
+/// O nome deste computador, como o mDNS anuncia.
+fn computador() -> &'static str {
+    static N: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    N.get_or_init(|| {
+        let n = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().or_else(|| std::env::var("COMPUTERNAME").ok()).unwrap_or_default();
+        n.trim().split('.').next().unwrap_or("").to_lowercase()
+    })
+}
+/// "notebook.local", ou "notebook-2.local" quando a rede já tinha outro igual.
+fn nome_local(h: &str, eu: &str) -> bool {
+    let h = h.to_lowercase();
+    let Some(r) = h.strip_suffix(".local").and_then(|x| x.strip_prefix(eu)).filter(|_| !eu.is_empty()) else { return false };
+    r.is_empty() || r.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `Host` com nome pode ser um site apontando para cá: só vale número de IP, localhost ou o nome deste computador.
 fn host_certo(h: &str) -> bool {
     let nome = h.rsplit_once(':').filter(|x| !x.1.is_empty() && x.1.chars().all(|c| c.is_ascii_digit())).map_or(h, |x| x.0);
-    h.parse::<SocketAddr>().is_ok() || nome.parse::<std::net::Ipv4Addr>().is_ok() || nome.eq_ignore_ascii_case("localhost") || nome.strip_prefix('[').and_then(|x| x.strip_suffix(']')).is_some_and(|x| x.parse::<std::net::Ipv6Addr>().is_ok())
+    h.parse::<SocketAddr>().is_ok() || nome.parse::<std::net::Ipv4Addr>().is_ok() || nome.eq_ignore_ascii_case("localhost") || nome_local(nome, computador()) || nome.strip_prefix('[').and_then(|x| x.strip_suffix(']')).is_some_and(|x| x.parse::<std::net::Ipv6Addr>().is_ok())
 }
 
 /// Conta a conexão enquanto ela existir, mesmo se quem atende cair.
@@ -73,36 +101,44 @@ fn usada(porta: u16) -> bool {
 
 impl Rede {
     pub fn on(&self) -> bool {
-        self.ligada.lock().unwrap().is_some()
+        self.aberta.load(Relaxed)
     }
-    pub fn desliga(&self) {
-        if let Some(v) = self.ligada.lock().unwrap().take() {
-            v.store(false, Relaxed);
-            let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], *self.porta.lock().unwrap()).into(), Duration::from_millis(300)); // acorda quem espera
-        }
+    /// Liga e não desiste: a porta pode estar presa por quem acabou de fechar, ou a rede ainda não ter subido.
+    pub fn insiste(self: &Arc<Self>, atende: Atende) {
+        let eu = self.clone();
+        std::thread::spawn(move || {
+            let ini = Instant::now();
+            loop {
+                // os celulares guardaram o endereço com 7373: só muda de porta depois de insistir nela
+                let portas = if ini.elapsed() < Duration::from_secs(30) && !de_teste() { 7373..7374 } else { 7373..7383 };
+                match eu.liga(atende.clone(), portas) {
+                    Ok(()) => return,
+                    Err(e) => *eu.erro.lock().unwrap() = e,
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
     }
-    pub fn liga(self: &Arc<Self>, chama: Chama) -> R<()> {
-        if self.on() {
-            return Ok(());
-        }
+    pub fn liga(self: &Arc<Self>, atende_: Atende, mut portas: std::ops::Range<u16>) -> R<()> {
         // biblioteca de teste não se mostra na rede
-        let casa = if cfg!(test) || std::env::var_os("MULTITRACK_PASTA").is_some() { "127.0.0.1" } else { "0.0.0.0" };
-        let ouve = (7373..7383).filter(|p| casa == "0.0.0.0" || !usada(*p)).find_map(|p| TcpListener::bind((casa, p)).ok()).ok_or("Não consegui abrir uma porta na rede")?;
+        let casa = if cfg!(test) || de_teste() { "127.0.0.1" } else { "0.0.0.0" };
+        let ouve = portas.find_map(|p| (casa == "0.0.0.0" || !usada(p)).then(|| TcpListener::bind((casa, p)).ok()).flatten()).ok_or("A porta 7373 está ocupada por outro programa. Tentando de novo.")?;
         *self.porta.lock().unwrap() = ouve.local_addr().map_err(|e| e.to_string())?.port();
-        let vivo = Arc::new(AtomicBool::new(true));
-        *self.ligada.lock().unwrap() = Some(vivo.clone());
+        self.erro.lock().unwrap().clear();
+        self.aberta.store(true, Relaxed);
         let abertas: Arc<Mutex<HashMap<IpAddr, usize>>> = Default::default();
         std::thread::spawn(move || {
             for s in ouve.incoming() {
-                if !vivo.load(Relaxed) {
-                    break;
-                }
-                let Ok(s) = s else { continue };
+                let Ok(s) = s else {
+                    // sem descritores livres o erro volta na hora: respira em vez de gastar um núcleo
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
                 let Some(vaga) = s.peer_addr().ok().map(|a| a.ip().to_canonical()).filter(|ip| de_casa(*ip)).and_then(|ip| Vaga::nova(&abertas, ip)) else { continue };
-                let (c, v) = (chama.clone(), vivo.clone());
+                let a = atende_.clone();
                 std::thread::spawn(move || {
                     let _vaga = vaga;
-                    let _ = atende(s, &c, &v);
+                    let _ = atende(s, &a);
                 });
             }
         });
@@ -119,6 +155,12 @@ impl Rede {
         v.dedup();
         v.iter().map(|i| format!("http://{i}:{p}/")).collect()
     }
+    /// Endereço extra, para quando o número muda. Nem todo celular entende.
+    pub fn nome(&self) -> String {
+        let n = computador();
+        // nome com acento vira outra coisa no caminho: aí só o número serve
+        if n.is_empty() || !n.is_ascii() { String::new() } else { format!("http://{n}.local:{}/", *self.porta.lock().unwrap()) }
+    }
     pub fn qr(&self, url: &str) -> String {
         qrcode::QrCode::new(url).map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build()).unwrap_or_default()
     }
@@ -132,12 +174,62 @@ fn responde(s: &mut TcpStream, cod: &str, tipo: &str, resp: &[u8], fecha: bool) 
 
 const TEXTO: &str = "text/plain; charset=utf-8";
 
-fn atende(mut s: TcpStream, chama: &Chama, vivo: &AtomicBool) -> std::io::Result<()> {
+/// Recusa sem ler o corpo. Escoa o que ainda vinha, para a resposta chegar antes de a conexão cair.
+fn recusa(s: &mut TcpStream, le: &mut impl Read, cod: &str, m: &str) -> std::io::Result<()> {
+    responde(s, cod, TEXTO, m.as_bytes(), true)?;
+    encerra(s, le)
+}
+/// Fecha sem derrubar a conexão antes de o aparelho ler a resposta.
+fn encerra(s: &mut TcpStream, le: &mut impl Read) -> std::io::Result<()> {
+    s.shutdown(std::net::Shutdown::Write)?;
+    s.set_read_timeout(Some(Duration::from_millis(300)))?;
+    let (ini, mut b) = (Instant::now(), [0; 16384]);
+    while ini.elapsed() < Duration::from_secs(10) && le.read(&mut b).is_ok_and(|n| n > 0) {}
+    Ok(())
+}
+
+/// "Pasta%20Louvor.pdf" vira "Pasta Louvor.pdf".
+fn sem_porcento(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut o, mut i) = (vec![], 0);
+    while i < b.len() {
+        match (b[i] == b'%').then(|| s.get(i + 1..i + 3).and_then(|x| u8::from_str_radix(x, 16).ok())).flatten() {
+            Some(c) => {
+                o.push(c);
+                i += 3;
+            }
+            None => {
+                o.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+/// O corpo do pedido. Se a conexão cair antes da hora, é erro: metade de um PDF não pode passar por um inteiro.
+struct Inteiro<'a> {
+    de: &'a mut dyn Read,
+    falta: u64,
+}
+impl Read for Inteiro<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        let quer = (b.len() as u64).min(self.falta) as usize;
+        if quer == 0 {
+            return Ok(0);
+        }
+        let n = self.de.read(&mut b[..quer])?;
+        self.falta -= n as u64;
+        if n == 0 { Err(std::io::ErrorKind::UnexpectedEof.into()) } else { Ok(n) }
+    }
+}
+
+fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(20)))?;
     s.set_write_timeout(Some(Duration::from_secs(10)))?;
     s.set_nodelay(true)?;
     let mut le = BufReader::new(s.try_clone()?);
-    while vivo.load(Relaxed) {
+    loop {
         let mut cab = vec![];
         loop {
             let mut l = String::new();
@@ -158,7 +250,8 @@ fn atende(mut s: TcpStream, chama: &Chama, vivo: &AtomicBool) -> std::io::Result
         let (metodo, caminho) = (p.next().unwrap_or(""), p.next().unwrap_or("").split('?').next().unwrap_or(""));
         let acha = |n: &str| cab.iter().skip(1).find_map(|l| l.split_once(':').filter(|x| x.0.eq_ignore_ascii_case(n)).map(|x| x.1.trim().to_string())).unwrap_or_default();
         let (host, origem, eu) = (acha("host"), acha("origin"), acha("x-eu"));
-        let tam: usize = acha("content-length").parse().unwrap_or(0);
+        let tam: u64 = acha("content-length").parse().unwrap_or(0);
+        let pdf = metodo == "POST" && caminho == "/api/cifras_envia";
         // tudo isto antes de ler o corpo: site de fora não consegue nem mandar
         let nao = if !host_certo(&host) {
             Some(("403 Forbidden", "Abra pelo endereço que aparece em Ajustes"))
@@ -166,31 +259,41 @@ fn atende(mut s: TcpStream, chama: &Chama, vivo: &AtomicBool) -> std::io::Result
             Some(("403 Forbidden", "Pedido de outro site"))
         } else if caminho.starts_with("/api/") && eu.is_empty() {
             Some(("403 Forbidden", "tela sem nome"))
-        } else if tam > 2 << 20 || !acha("transfer-encoding").is_empty() {
-            Some(("413 Payload Too Large", "Isso é grande demais"))
+        } else if tam > if pdf { crate::pasta::MAIOR } else { 2 << 20 } || !acha("transfer-encoding").is_empty() {
+            Some(("413 Payload Too Large", if pdf { "Esse PDF é grande demais. O limite é 40 MB." } else { "Isso é grande demais" }))
         } else {
             None
         };
         if let Some((cod, m)) = nao {
-            responde(&mut s, cod, TEXTO, m.as_bytes(), true)?;
-            // escoa um pouco do que já vinha, para a resposta não se perder ao fechar
-            s.shutdown(std::net::Shutdown::Write)?;
-            s.set_read_timeout(Some(Duration::from_millis(300)))?;
-            let _ = std::io::copy(&mut le.take(64 << 10), &mut std::io::sink());
+            return recusa(&mut s, &mut le, cod, m);
+        }
+        if pdf {
+            // direto da rede para o disco: 40 MB não cabem com folga na memória do notebook
+            let mut corpo = Inteiro { de: &mut le, falta: tam };
+            let r = (a.envia)(&mut corpo, &sem_porcento(&acha("x-nome")));
+            match r {
+                Ok(v) => responde(&mut s, "200 OK", "application/json", v.to_string().as_bytes(), true).and_then(|_| encerra(&mut s, &mut le))?,
+                Err(m) => recusa(&mut s, &mut le, "400 Bad Request", &m)?,
+            }
             return Ok(());
         }
-        let mut corpo = vec![0; tam];
+        let mut corpo = vec![0; tam as usize];
         le.read_exact(&mut corpo)?;
-        if !vivo.load(Relaxed) {
-            return Ok(()); // desligaram enquanto esta conexão esperava
-        }
         if metodo == "GET" {
+            // quem confere a atualização precisa saber que esta versão está mesmo atendendo
+            if caminho == "/versao" {
+                match (a.chama)("estado", json!({}), "vigia") {
+                    Ok(_) => responde(&mut s, "200 OK", TEXTO, env!("CARGO_PKG_VERSION").as_bytes(), false)?,
+                    Err(_) => responde(&mut s, "503 Service Unavailable", TEXTO, b"", false)?,
+                }
+                continue;
+            }
             match TELA.iter().find(|t| t.0 == caminho) {
                 Some(t) => responde(&mut s, "200 OK", t.1, t.2, false)?,
                 None => responde(&mut s, "404 Not Found", TEXTO, b"", false)?,
             }
         } else if let (true, Some(cmd)) = (metodo == "POST", caminho.strip_prefix("/api/")) {
-            match chama(cmd, serde_json::from_slice(&corpo).unwrap_or(json!({})), &eu) {
+            match (a.chama)(cmd, serde_json::from_slice(&corpo).unwrap_or(json!({})), &eu) {
                 Ok(v) => responde(&mut s, "200 OK", "application/json", v.to_string().as_bytes(), false)?,
                 Err(m) => responde(&mut s, "400 Bad Request", TEXTO, m.as_bytes(), false)?,
             }
@@ -198,7 +301,6 @@ fn atende(mut s: TcpStream, chama: &Chama, vivo: &AtomicBool) -> std::io::Result
             responde(&mut s, "405 Method Not Allowed", TEXTO, b"", false)?;
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -228,6 +330,9 @@ mod teste {
         for x in ["192.168.0.7:7373", "127.0.0.1", "localhost:7373", "LOCALHOST", "[::1]:7373", "[::1]"] {
             assert!(host_certo(x), "{x}");
         }
+        assert!(["note.local", "NOTE.local", "note-2.local"].iter().all(|x| nome_local(x, "note")));
+        assert!(["note", "note-.local", "note-a.local", "notex.local", "outro.local", "note.local.site.com"].iter().all(|x| !nome_local(x, "note")) && !nome_local(".local", ""));
+        assert_eq!(sem_porcento("Pasta%20do%20louvor%C3%A7%.pdf"), "Pasta do louvorç%.pdf");
         for x in ["", "site.com", "site.com:7373", "192.168.0.7.site.com", "localhost.site.com:80", "x:y"] {
             assert!(!host_certo(x), "{x}");
         }
@@ -244,7 +349,16 @@ mod teste {
     #[test]
     fn rede_de_verdade() {
         let r = Arc::new(Rede::default());
-        r.liga(Arc::new(|c, v, eu| if c == "erra" { Err("não deu".into()) } else { Ok(json!({"c": c, "v": v, "eu": eu})) })).unwrap();
+        let a = Atende {
+            chama: Arc::new(|c, v, eu| if c == "erra" { Err("não deu".into()) } else { Ok(json!({"c": c, "v": v, "eu": eu})) }),
+            envia: Arc::new(|de, nome| {
+                if nome == "não" {
+                    return Err("agora não".into());
+                }
+                Ok(json!([nome, std::io::copy(de, &mut std::io::sink()).map_err(|e| e.to_string())?]))
+            }),
+        };
+        r.liga(a, 7373..7473).unwrap();
         let p = *r.porta.lock().unwrap();
         let casa = format!("127.0.0.1:{p}");
         let (h, eu) = (("Host", casa.as_str()), ("X-Eu", "abc"));
@@ -275,7 +389,15 @@ mod teste {
         s.read_exact(&mut o).unwrap();
         assert_eq!(&o, b"HTTP/1.1 403");
         assert!(!r.enderecos().iter().any(|e| e.contains('#')));
-        r.desliga();
-        assert!(!r.on());
+        let t = pede(p, "GET /versao", &[h], "");
+        assert!(t.starts_with("HTTP/1.1 200") && t.ends_with(&format!("\r\n\r\n{}", env!("CARGO_PKG_VERSION"))), "{t}");
+        // o PDF passa do limite dos outros comandos e não vai para a memória
+        let grande = "x".repeat(5 << 20);
+        let t = pede(p, "POST /api/cifras_envia", &[h, eu, ("X-Nome", "Louvor%20A.pdf")], &grande);
+        assert!(t.ends_with(r#"["Louvor A.pdf",5242880]"#), "{t}");
+        assert!(pede(p, "POST /api/oi", &[h, eu], &grande).starts_with("HTTP/1.1 413"));
+        assert!(pede(p, "POST /api/cifras_envia", &[h, eu, ("X-Nome", "n%C3%A3o")], &grande).ends_with("agora não"));
+        assert!(pede(p, "POST /api/cifras_envia", &[h], &grande).starts_with("HTTP/1.1 403"));
+        assert!(r.on());
     }
 }

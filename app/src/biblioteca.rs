@@ -166,6 +166,12 @@ pub struct Ficha {
     pub letra: Letra,
     #[serde(default)]
     pub cifra: Cifra,
+    /// a que foi trocada por uma da pasta, para poder voltar
+    #[serde(default)]
+    pub cifra_antes: Option<Cifra>,
+    /// a pasta de cifras tem uma parecida: "pendente", "recusada" ou "feita"
+    #[serde(default, rename = "cifraSugere")]
+    pub cifra_sugere: Option<String>,
     /// o projeto muda de andamento no meio: a grade só vale no trecho principal
     #[serde(default)]
     pub varia: bool,
@@ -241,7 +247,7 @@ impl Ficha {
         self.partes.iter_mut().for_each(|x| g(&mut x.ini));
         self.guias.iter_mut().for_each(|x| g(&mut x.ini));
         self.letra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
-        self.cifra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
+        self.cifra.marcas.iter_mut().chain(self.cifra_antes.iter_mut().flat_map(|c| &mut c.marcas)).for_each(|x| g(&mut x.ini));
         (self.inicio, self.bpm, self.veloc) = (self.inicio * r, bpm, v);
         // música feita do zero pode ser mais comprida que as faixas
         let q = self.faixas.iter().map(|f| f.fim()).max().unwrap_or(0);
@@ -507,31 +513,50 @@ impl Biblioteca {
         Ok(id)
     }
 
-    /// Manda a música para a Lixeira do sistema. Os áudios de onde ela veio não são mexidos.
+    /// Tira a música da biblioteca. Ela fica guardada para "Desfazer" até apagarem outra; aí vai para a Lixeira.
+    /// Os áudios de onde ela veio não são mexidos.
     pub fn apaga(&self, id: &str) -> R<()> {
         let p = self.pasta(id)?;
         if !p.join("musica.json").is_file() {
             return Err("Essa música não está mais no programa".into());
         }
-        // com um arquivo ainda em uso a pasta não troca de nome: espera soltar, para não apagar pela metade
-        let teste = self.raiz.join("musicas").join(format!(".apagando {id}"));
-        let mut vezes = 0;
-        while std::fs::rename(&p, &teste).is_err() {
-            vezes += 1;
-            if vezes > 50 {
-                return Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into());
+        let fora = self.raiz.join("apagadas");
+        std::fs::create_dir_all(&fora).map_err(e)?;
+        for x in std::fs::read_dir(&fora).map_err(e)?.flatten() {
+            // volta ao lugar certo, que é o que aparece na Lixeira
+            let certo = self.raiz.join("musicas").join(x.file_name());
+            let vai = if !certo.exists() && std::fs::rename(x.path(), &certo).is_ok() { certo } else { x.path() };
+            if lixeira(&vai).is_err() {
+                // sem Lixeira ela continua guardada aqui, nunca de volta à biblioteca nem apagada de vez
+                let mut n = 1;
+                while fora.join(format!("{} ({n})", x.file_name().to_string_lossy())).exists() {
+                    n += 1;
+                }
+                let guarda = if x.file_name() == id { fora.join(format!("{id} ({n})")) } else { fora.join(x.file_name()) };
+                if vai != guarda {
+                    std::fs::rename(&vai, guarda).map_err(e)?;
+                }
+            }
+        }
+        // com um arquivo ainda em uso a pasta não troca de lugar: espera soltar
+        for _ in 0..50 {
+            if std::fs::rename(&p, fora.join(id)).is_ok() {
+                return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        // volta ao nome certo, que é o que aparece na Lixeira
-        while let Err(x) = std::fs::rename(&teste, &p) {
-            vezes += 1;
-            if vezes > 100 {
-                return Err(e(x));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into())
+    }
+    pub fn volta(&self, id: &str) -> R<Ficha> {
+        let (p, de) = (self.pasta(id)?, self.raiz.join("apagadas").join(id));
+        if !de.join("musica.json").is_file() {
+            return Err("Essa música não pode mais ser recuperada por aqui. Procure na Lixeira do computador.".into());
         }
-        lixeira(&p)
+        if p.exists() {
+            return Err("Já entrou outra música com esse nome".into());
+        }
+        std::fs::rename(&de, &p).map_err(e)?;
+        self.ficha(id)
     }
 
     /// Música do zero: sem faixa nenhuma, com `compassos` de tamanho.
@@ -561,6 +586,8 @@ impl Biblioteca {
             capa: None,
             letra: Letra::default(),
             cifra: Cifra::default(),
+            cifra_antes: None,
+            cifra_sugere: None,
             varia: false,
             inicio: 0.0,
             duracao,
@@ -678,6 +705,8 @@ impl Biblioteca {
             capa: None,
             letra: Letra::default(),
             cifra: Cifra::default(),
+            cifra_antes: None,
+            cifra_sugere: None,
             varia: false,
             inicio: c.inicio,
             duracao,
@@ -832,6 +861,10 @@ fn acha_capa(pasta: &Path) -> Option<PathBuf> {
 /// Pasta deixada por uma importação interrompida: só áudio convertido, sem a ficha.
 #[cfg(windows)]
 fn lixeira(p: &Path) -> R<()> {
+    #[cfg(test)]
+    if p.join("sem_lixeira").exists() {
+        return Err("teste".into());
+    }
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::*;
     let de: Vec<u16> = p.as_os_str().encode_wide().map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c }).chain([0, 0]).collect();
@@ -842,6 +875,10 @@ fn lixeira(p: &Path) -> R<()> {
 }
 #[cfg(not(windows))]
 fn lixeira(p: &Path) -> R<()> {
+    #[cfg(test)]
+    if p.join("sem_lixeira").exists() {
+        return Err("teste".into());
+    }
     // nunca apaga de vez: a tela promete a Lixeira
     let r = std::process::Command::new("gio").arg("trash").arg("--").arg(p).output().map_err(|x| format!("Não consegui usar a Lixeira: {x}"))?;
     if !r.status.success() || p.exists() { Err(format!("Não consegui mandar para a Lixeira: {}", String::from_utf8_lossy(&r.stderr).trim())) } else { Ok(()) }

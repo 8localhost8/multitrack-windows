@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 
 pub const MAIOR: usize = 64 << 10;
 
+/// Da linha `linha` do texto em diante é a parte `parte` da música.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Trecho {
+    pub linha: usize,
+    pub parte: String,
+}
 /// No ponto `ini` da música entra a linha `linha` do texto.
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Marca {
@@ -21,6 +27,8 @@ pub struct Cifra {
     pub tom: String,
     pub capo: u8,
     pub marcas: Vec<Marca>,
+    /// que pedaço do texto é de cada parte da música; cada um vai até o próximo
+    pub trechos: Vec<Trecho>,
     /// cresce a cada vez que alguém salva
     pub versao: u64,
 }
@@ -149,15 +157,35 @@ fn repete(t: &str) -> bool {
     t == "bis" || (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// "BA" e "CD": o PDF junta acordes vizinhos. Só maiúsculas de nota não fazem palavra comum numa linha de acordes.
+fn colados(t: &str) -> Option<Vec<&str>> {
+    let mut cortes: Vec<usize> = t.char_indices().filter(|(i, c)| ('A'..='G').contains(c) && !t[..*i].ends_with('/')).map(|x| x.0).collect();
+    if cortes.first() != Some(&0) || !(2..=8).contains(&cortes.len()) {
+        return None;
+    }
+    cortes.push(t.len());
+    let v: Vec<&str> = cortes.windows(2).map(|w| &t[w[0]..w[1]]).collect();
+    v.iter().all(|x| acorde(x)).then_some(v)
+}
+
 /// A linha inteira só tem acordes? "A" e "E" soltos no meio da letra não contam.
+/// "G  D/F#  Em", com ou sem recado entre parênteses.
+pub fn e_de_acordes(l: &str) -> bool {
+    so_acordes(l).is_some()
+}
 fn so_acordes(l: &str) -> Option<Vec<Acorde>> {
     let (mut v, mut col, mut t, mut ini) = (vec![], 0, String::new(), 0);
+    // recado entre parênteses: "(voltar no início)", "(1ª vez)"
+    let (mut dentro, mut recado) = (false, false);
     for c in l.chars().chain([' ']) {
         if !c.is_whitespace() && c != '|' {
             if t.is_empty() {
                 ini = col;
             }
             t.push(c);
+        } else if dentro {
+            dentro = !t.ends_with(')');
+            t.clear();
         } else if !t.is_empty() {
             let limpo = t.trim_start_matches(['(', '[']);
             let pula = t.chars().count() - limpo.chars().count();
@@ -167,14 +195,24 @@ fn so_acordes(l: &str) -> Option<Vec<Acorde>> {
                 v.push(Acorde { pos: ini, nome: t.clone() });
             } else if acorde(limpo) {
                 v.push(Acorde { pos: ini + pula, nome: limpo.into() });
-            } else if !(repete(&t) || matches!(t.to_lowercase().as_str(), "n.c." | "nc" | "n.c") || t.chars().all(|c| "-–—/%.:()*,".contains(c))) {
-                return None;
+            } else if let Some(x) = colados(limpo) {
+                let mut p = ini + pula;
+                for n in x {
+                    v.push(Acorde { pos: p, nome: n.into() });
+                    p += n.chars().count();
+                }
+            } else if !(repete(&t) || matches!(t.trim_matches(|c| "()[]:".contains(c)).to_lowercase().as_str(), "final" | "intro") || matches!(t.to_lowercase().as_str(), "n.c." | "nc" | "n.c") || t.chars().all(|c| "-–—/%.:()*,".contains(c))) {
+                if !t.starts_with(['(', '{']) {
+                    return None;
+                }
+                recado = true;
+                dentro = !t.ends_with([')', '}']);
             }
             t.clear();
         }
         col += 1;
     }
-    (!v.is_empty()).then_some(v)
+    (v.len() > recado as usize).then_some(v)
 }
 
 /// "[G]Santo, [D]santo". Colchete que não é acorde fica no texto.
@@ -421,11 +459,40 @@ pub fn encaixa(f: &Ficha, texto: &str) -> Encaixe {
     Encaixe { marcas, tom: lida.tom, capo: lida.capo, como, sobrou, linhas: lida.linhas }
 }
 
+/// Para onde foi cada linha quando o texto mudou: só as que continuam iguais, na mesma ordem.
+pub fn linhas_que_ficam(antes: &str, agora: &str) -> std::collections::HashMap<usize, usize> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (antes.split('\n').map(str::trim).collect(), agora.split('\n').map(str::trim).collect());
+    let ini = a.iter().zip(&b).take_while(|x| x.0 == x.1).count();
+    let fim = a[ini..].iter().rev().zip(b[ini..].iter().rev()).take_while(|x| x.0 == x.1).count();
+    let mut m: std::collections::HashMap<usize, usize> = (0..ini).map(|i| (i, i)).chain((1..=fim).map(|k| (a.len() - k, b.len() - k))).collect();
+    let (x, y) = (&a[ini..a.len() - fim], &b[ini..b.len() - fim]);
+    if x.len() * y.len() <= 4_000_000 {
+        let mut t = vec![vec![0u16; y.len() + 1]; x.len() + 1];
+        for i in (0..x.len()).rev() {
+            for j in (0..y.len()).rev() {
+                t[i][j] = if x[i] == y[j] { t[i + 1][j + 1] + 1 } else { t[i + 1][j].max(t[i][j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < x.len() && j < y.len() {
+            if x[i] == y[j] {
+                m.insert(ini + i, ini + j);
+                (i, j) = (i + 1, j + 1);
+            } else if t[i + 1][j] >= t[i][j + 1] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    }
+    m
+}
+
 fn palavras(s: &str) -> Vec<String> {
     sem_acento(s).split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).map(str::to_string).collect()
 }
 /// Iguais, ou com uma letra de diferença se a palavra for comprida.
-fn parecida(a: &str, b: &str) -> bool {
+pub fn parecida(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
@@ -737,5 +804,21 @@ mod teste {
         encaixa(&f, &"a ".repeat(MAIOR / 2));
         encaixa(&f, &"[".repeat(MAIOR));
         assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+    }
+    #[test]
+    fn acordes_colados_do_pdf() {
+        let v = |l: &str| so_acordes(l).map(|v| v.iter().map(|a| (a.pos, a.nome.clone())).collect::<Vec<_>>());
+        assert_eq!(v("   BA  E").unwrap(), [(3, "B".into()), (4, "A".into()), (7, "E".into())]);
+        assert_eq!(v("G/BC9 (Final) D").unwrap().len(), 3);
+        assert_eq!(v("C  D/F#  G (voltar ao início)").unwrap().len(), 3);
+        assert_eq!(v("G (1ª vez) A (2ª vez)").unwrap().len(), 2);
+        for l in ["DEUS", "A BANDA", "CASA", "E (Senhor)", "(Aleluia)"] {
+            assert!(v(l).is_none(), "{l}");
+        }
+    }
+    #[test]
+    fn linhas_seguem_o_texto() {
+        let m = linhas_que_ficam("a\nb\nc\nd", "x\na\nc\ny\nd");
+        assert_eq!([m.get(&0), m.get(&1), m.get(&2), m.get(&3)], [Some(&1), None, Some(&2), Some(&4)]);
     }
 }

@@ -55,6 +55,8 @@ fn abre(d: &cpal::Device, motor: &Arc<Mutex<Motor>>, caiu: &Arc<AtomicBool>) -> 
 
 pub fn vigia(motor: Motor, painel: Arc<Painel>, ctl: Arc<Controle>, mut lixo: rtrb::Consumer<Lixo>) {
     let c2 = ctl.clone();
+    #[cfg(target_os = "linux")]
+    let p2 = painel.clone();
     std::thread::spawn(move || {
         // não deixa o Windows dormir nem apagar a tela no meio do culto
         #[cfg(windows)]
@@ -68,10 +70,22 @@ pub fn vigia(motor: Motor, painel: Arc<Painel>, ctl: Arc<Controle>, mut lixo: rt
         let host = cpal::default_host();
         let caiu = Arc::new(AtomicBool::new(false));
         let mut fluxo: Option<cpal::Stream> = None;
+        #[cfg(target_os = "linux")]
+        let (ini, mut visto, mut saida) = (std::time::Instant::now(), std::time::Instant::now(), saida_do_linux());
         let (mut pedido, mut em_uso) = (String::new(), String::new());
         loop {
             let quer = ctl.quer.lock().unwrap().clone();
             // no ALSA, listar os aparelhos abre cada um: com o som saindo certo, não mexe
+            #[cfg(target_os = "linux")]
+            if fluxo.is_some() && quer.is_empty() && !p2.tocando.load(Relaxed) && ini.elapsed() < Duration::from_secs(120) && visto.elapsed() > Duration::from_secs(5) {
+                // logo depois de ligar, o servidor de som ou a mesa podem aparecer com o programa já aberto
+                visto = std::time::Instant::now();
+                let agora = saida_do_linux();
+                if agora != saida {
+                    saida = agora;
+                    caiu.store(true, Relaxed);
+                }
+            }
             #[cfg(target_os = "linux")]
             if fluxo.is_some() && !caiu.load(Relaxed) && quer == pedido && (quer.is_empty() || quer == em_uso) {
                 while lixo.pop().is_ok() {}
@@ -164,7 +178,10 @@ fn acordado() {
     use std::process::{Command, Stdio};
     let roda = |c: &str, a: &[&str]| Command::new(c).args(a).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     let pid = format!("--pid={}", std::process::id());
-    let _ = roda("systemd-inhibit", &["--what=idle:sleep", "--who=Multitrack", "--why=Tocando ao vivo", "tail", &pid, "-f", "/dev/null"]);
+    // a tampa vai num pedido à parte: se o Linux recusar esse, o outro continua valendo
+    for o in ["--what=idle:sleep", "--what=handle-lid-switch"] {
+        let _ = roda("systemd-inhibit", &[o, "--who=Multitrack", "--why=Tocando ao vivo", "tail", &pid, "-f", "/dev/null"]);
+    }
     // a tela é do servidor gráfico: adia o descanso dela de tempos em tempos
     let mut primeira = true;
     std::thread::spawn(move || loop {
@@ -177,6 +194,12 @@ fn acordado() {
         std::thread::sleep(Duration::from_secs(if primeira { 5 } else { 50 }));
         primeira = false;
     });
+}
+
+/// A saída padrão do servidor de som. Vazio = ele ainda não subiu ou não existe.
+#[cfg(target_os = "linux")]
+fn saida_do_linux() -> String {
+    std::process::Command::new("timeout").args(["2", "pactl", "get-default-sink"]).stderr(std::process::Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 /// A janela é desenhada por outro processo: com ele em prioridade menor, o som passa na frente.

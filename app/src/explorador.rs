@@ -25,6 +25,8 @@ pub struct Lugares {
     pub fixos: Vec<Lugar>,
     /// também os discos e pendrives do momento
     pub discos: bool,
+    /// mostra também os PDF
+    pub pdf: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -208,6 +210,9 @@ pub fn musicas(leituras: &Arc<Leituras>, lugares: &Lugares, caminhos: &[String],
         let p = confere(leituras, lugares, c)?;
         let l = pelo_texto(&lugares.todos(), &p.to_string_lossy())?;
         let achou = leituras.com_prazo(&l.caminho, ESPERA * 3, move || {
+            if crate::compacto::e_zip(&p) && p.is_file() {
+                return Ok(vec![(p, vec![])]); // aberto depois, na vez dele
+            }
             let p = if p.is_file() { p.parent().ok_or(FORA)?.to_path_buf() } else { p };
             let mut v = vec![];
             crate::biblioteca::procura(&p, 3, false, limite, &mut v);
@@ -252,13 +257,13 @@ pub fn pastas(leituras: &Arc<Leituras>, lugares: &Lugares, caminho: &str, padrao
 fn abre(leituras: &Arc<Leituras>, lugares: &Lugares, caminho: &str, padrao: &str) -> R<Pasta> {
     let todos = lugares.todos();
     let l = pelo_texto(&todos, caminho)?;
-    let (p, padrao) = (PathBuf::from(caminho), PathBuf::from(padrao));
+    let (p, padrao, pdf) = (PathBuf::from(caminho), PathBuf::from(padrao), lugares.pdf);
     leituras.com_prazo(&l.caminho.clone(), ESPERA, move || {
         let (l, p) = no_disco(&todos, &l, &p)?;
         if !p.is_dir() {
             return Err("Isso não é uma pasta".into());
         }
-        let (itens, cortado) = lista(&todos, &l, &p)?;
+        let (itens, cortado) = lista(&todos, &l, &p, pdf)?;
         let raiz = p == l.caminho;
         Ok(Pasta {
             nome: if raiz { l.nome } else { nome_de(&p) },
@@ -271,7 +276,7 @@ fn abre(leituras: &Arc<Leituras>, lugares: &Lugares, caminho: &str, padrao: &str
     })
 }
 
-fn lista(todos: &[Lugar], l: &Lugar, p: &Path) -> R<(Vec<Item>, bool)> {
+fn lista(todos: &[Lugar], l: &Lugar, p: &Path, pdf: bool) -> R<(Vec<Item>, bool)> {
     let ini = Instant::now();
     let mut v = vec![];
     for x in std::fs::read_dir(p).map_err(erro)?.flatten() {
@@ -297,6 +302,8 @@ fn lista(todos: &[Lugar], l: &Lugar, p: &Path) -> R<(Vec<Item>, bool)> {
             "audio"
         } else if matches!(fim.as_str(), "zip" | "rar" | "7z") {
             "zip"
+        } else if pdf && fim == "pdf" {
+            "pdf"
         } else {
             continue;
         };
@@ -354,7 +361,7 @@ pub mod teste {
         for a in ["lugar/Música 2/01 Baixo.wav", "lugar/Música 2/letra.txt", "lugar/Música 2/pacote.zip", "lugar/.escondida/x/a.wav", "fora/segredo/a.wav"] {
             std::fs::write(p.join(a), b"abc").unwrap();
         }
-        let l = Lugares { fixos: vec![Lugar { nome: "Músicas".into(), caminho: p.join("lugar") }], discos: false };
+        let l = Lugares { fixos: vec![Lugar { nome: "Músicas".into(), caminho: p.join("lugar") }], discos: false, pdf: false };
         (Casa(p), l)
     }
     fn liga(de: &Path, para: &Path) -> bool {
@@ -452,6 +459,14 @@ pub mod teste {
         assert_eq!(e.com_prazo(b, ms(500), || Ok(1)), Ok(1));
         assert!(t.elapsed() < ms(500));
         assert_eq!(e.com_prazo(a, ms(3000), || Ok(2)), Ok(2));
+    }
+    #[test]
+    fn pdf_so_quando_pedem() {
+        let (c, l) = casa("pdf");
+        std::fs::write(c.0.join("lugar/Pasta.PDF"), b"x").unwrap();
+        let e = Arc::new(Leituras::default());
+        let ve = |pdf| pastas(&e, &Lugares { pdf, ..l.clone() }, &c.0.join("lugar").to_string_lossy(), "").unwrap().itens.iter().filter(|x| x.tipo == "pdf").count();
+        assert_eq!((ve(false), ve(true)), (0, 1));
     }
     #[test]
     fn ordem_natural() {

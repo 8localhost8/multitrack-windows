@@ -2,12 +2,14 @@
 # Teste de ponta a ponta no Linux: abre o programa numa tela de mentira, com pasta própria e mudo,
 # e usa pela rede como um celular usaria. Não toca nas músicas nem nas pastas da pessoa.
 #   bash linux/testar.sh CAMINHO_DO_PROGRAMA PASTA_COM_AS_FAIXAS_DE_UMA_MÚSICA
-# Precisa de: xvfb curl jq iproute2 python3 (e dbus, se tiver). Com MANTEM=1 deixa a pasta do teste para olhar depois.
+# O programa é o binário, e não o laço: /usr/lib/multitrack/multitrack quando instalado.
+# Precisa de: xvfb curl jq iproute2 python3 poppler-utils (e dbus, se tiver). Com MANTEM=1 deixa a pasta do teste para olhar depois.
 set -u
 export LC_ALL=C.UTF-8
 prog="$(realpath "${1:?diga o caminho do programa}")"
+aqui="$(dirname "$(realpath "$0")")"
 musica="$(realpath "${2:?diga a pasta com as faixas de uma música}")"
-for c in Xvfb curl jq ss python3; do command -v "$c" >/dev/null || { echo "Falta o $c"; exit 2; }; done
+for c in Xvfb curl jq ss python3 pdftotext; do command -v "$c" >/dev/null || { echo "Falta o $c"; exit 2; }; done
 
 t="$(realpath "$(mktemp -d)")"
 casa="$t/casa"; fora="$t/fora"; pasta="$casa/Documentos/Multitrack"; m="$casa/Músicas"
@@ -61,14 +63,14 @@ barra() { # nome, argumentos do curl: pedido suspeito, pode até só fechar a co
 }
 corpo() { jq -nc "$@"; }
 
-abre_programa() { # espera a porta por até tantos segundos; sem porta, devolve erro
+abre_programa() { # espera a porta por até 30 s; sem porta, devolve erro
   ( cd "$t" && exec env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
     HOME="$casa" XDG_CONFIG_HOME="$casa/.config" XDG_DATA_HOME="$casa/.local/share" XDG_CACHE_HOME="$casa/.cache" \
     GDK_BACKEND=x11 NO_AT_BRIDGE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 \
-    MULTITRACK_PASTA="$pasta" MULTITRACK_MUDO=1 "$prog" ) >>"$t/saida" 2>&1 &
+    MULTITRACK_PASTA="$pasta" MULTITRACK_MUDO=1 MULTITRACK_LACO=1 MULTITRACK_ATUALIZACAO="$t/atualizacao.txt" "$prog" ) >>"$t/saida" 2>&1 &
   app=$!; porta=""
-  local ate=$((SECONDS + ${1:-30}))
+  local ate=$((SECONDS + 30))
   while [ "$SECONDS" -lt "$ate" ] && kill -0 "$app" 2>/dev/null; do
     porta="$(ss -Hltnp 2>/dev/null | grep "pid=$app," | grep -o '127\.0\.0\.1:73[78][0-9]' | head -n1 | cut -d: -f2)"
     [ -n "$porta" ] && break
@@ -107,7 +109,7 @@ ln -s "$fora/segredo" "$m/Atalho para fora"
 ln -s "$m/Pequena" "$m/Atalho para dentro"
 ln -s "$fora/segredo/Baixo.wav" "$m/Pequena/Atalho.wav"
 chmod 000 "$m/Trancada"
-echo '{"ligada":true,"pin":"123456"}' >"$pasta/rede.json" # como a 0.8 deixou
+echo '{"ligada":false,"pin":"123456"}' >"$pasta/rede.json" # como a 0.8 deixou, e desligada
 echo '{"aparelho":"Mesa","saida":2}' >"$pasta/ajustes.json"
 
 # número fixo, e não -displayfd: no WSL a pasta dos soquetes é só de leitura e ele tentaria para sempre
@@ -121,7 +123,7 @@ done
 [ -n "$tela" ] || { echo "O Xvfb não abriu"; exit 2; }
 
 parte "Abrir"
-n="abre e serve a rede com o rede.json antigo, que ainda tem PIN"
+n="abre com o painel no ar, mesmo com o rede.json antigo dizendo desligada"
 if abre_programa; then bom "$n (porta $porta)"
 else ruim "$n" "$(tail -n 5 "$t/saida")"; echo; echo "Sem rede não dá para seguir."; exit 1; fi
 
@@ -146,7 +148,9 @@ barra "Host que só começa como IP" -H 'x-eu: a' -H 'Host: 127.0.0.1.site-ruim.
 barra "Host que só começa como localhost" -H 'x-eu: a' -H 'Host: localhost.site-ruim.com' "${api[@]}"
 barra "sem Host" -H 'x-eu: a' -H 'Host:' "${api[@]}"
 barra "a página também não sai para Host de site" -H 'Host: site-ruim.com' "$url/"
-for h in "127.0.0.1:$porta" "localhost:$porta" "192.168.0.10:$porta" "[::1]:$porta"; do
+nome="$(hostname | cut -d. -f1 | tr 'A-Z' 'a-z')"
+barra "Host .local de outro computador" -H 'x-eu: a' -H "Host: outro-$nome.local:$porta" "${api[@]}"
+for h in "$nome.local:$porta" "$nome-2.local:$porta" "127.0.0.1:$porta" "localhost:$porta" "192.168.0.10:$porta" "[::1]:$porta"; do
   cru -H 'x-eu: a' -H "Host: $h" -H "Origin: http://$h" "${api[@]}"; if deu; then bom "atende em $h"; else ruim "atende em $h" "$cod $resp"; fi
 done
 cors="$(curl -si -m 5 -H 'x-eu: a' -H "Origin: $url" "${api[@]}"; curl -si -m 5 -X OPTIONS -H 'Origin: http://site-ruim.com' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: x-eu' "$url/api/inicio")"
@@ -175,12 +179,48 @@ for _ in $(seq 100); do [ -e "$t/presas" ] && break; sleep 0.1; done
 espera=3; pede estado; espera=30
 if deu; then bom "um aparelho cheio de conexões não tranca os outros"; else ruim "um aparelho cheio de conexões não tranca os outros" "$cod"; fi
 wait "$presas"
-for c in fecha rede holy pacote apaga fala completa capas poe_capa soma pasta_padrao inventado; do
-  pede "$c"; if [ "$c" = inventado ] && ! deu; then bom "comando que não existe é recusado"; else nega "só no computador: $c"; fi
+cru "$url/versao"; if deu && [[ "$resp" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then bom "diz a versão para quem confere a atualização ($resp)"; else ruim "diz a versão para quem confere a atualização" "$cod $resp"; fi
+barra "a versão também não sai para Host de site" -H 'Host: site-ruim.com' "$url/versao"
+
+# ---------- tudo pela web
+parte "Configurar pela web"
+pede inventado; if deu; then ruim "comando que não existe é recusado"; else bom "comando que não existe é recusado"; fi
+pede fecha; nega "encerrar de vez, só no computador"
+sleep 1; kill -0 "$app" 2>/dev/null || { ruim "o programa continua aberto"; exit 1; }
+for c in holy apaga completa poe_capa soma pacote saida_som atualiza inicia_junto cifras_pasta cifras_usa cifras_responde cifra_desfaz apaga_desfaz; do
+  pede "$c"
+  if [ "$cod" = 000 ] || [[ "$resp" == *"no computador"* || "$resp" == "comando desconhecido" ]]; then ruim "liberado na web: $c" "$cod $resp"; else bom "liberado na web: $c"; fi
 done
-kill -0 "$app" 2>/dev/null || { ruim "o programa continua aberto"; exit 1; }
+pede rede; vale "endereços e QR" --arg n "$nome" '(.enderecos | type == "array") and (.qr | type == "string") and (.nome | startswith("http://" + $n + ".local:"))'
+pede inicio; vale "sabe que é Linux" '.sistema == "linux"'
 pede salva_ajustes '{"v":{"aparelho":"Outro","saida":0,"fadeS":3}}'; pede inicio
-vale "ajustes pela rede não trocam a saída de som" '.ajustes.aparelho == "Mesa" and .ajustes.saida == 2 and .ajustes.fadeS == 3'
+vale "salvar ajustes não troca a saída de som por acidente" '.ajustes.aparelho == "Mesa" and .ajustes.saida == 2 and .ajustes.fadeS == 3'
+espera=5; pede holy '{"ligado":false,"endereco":"site-ruim.com:80","token":"segredo-de-teste"}'; espera=30
+if deu; then vale "Holyrics só em endereço da rede local" '.endereco == "" and .temToken == false'; else nega "Holyrics só em endereço da rede local"; fi
+pede inicio; if grep -q segredo-de-teste <<<"$resp"; then ruim "o token do Holyrics não volta para a tela"; else bom "o token do Holyrics não volta para a tela"; fi
+
+parte "Iniciar junto com o Linux"
+auto="$casa/.config/autostart/multitrack.desktop"
+if grep -qx 'Exec=/usr/bin/multitrack' "$auto" 2>/dev/null && ! grep -qi '^hidden=true' "$auto"; then bom "vem ligado na primeira abertura"; else ruim "vem ligado na primeira abertura" "$(cat "$auto" 2>&1)"; fi
+pede inicio; vale "a tela mostra ligado" '.iniciaJunto == true'
+pede inicia_junto '{"sim":false}'; vale "desliga pela web" '.iniciaJunto == false'
+if grep -qi '^hidden=true' "$auto"; then bom "o arquivo fica desligado"; else ruim "o arquivo fica desligado" "$(cat "$auto")"; fi
+
+parte "Aviso de atualização"
+pede inicio; agora="$(q .versao)"
+procura() { echo "$1 $(printf 0%.0s {1..64})" >"$t/atualizacao.txt"; pede procura_atualizacao; }
+pede estado; vale "sem internet, silêncio" '.atualizacao == null'
+procura "$agora"; vale "a mesma versão não avisa" '.nova == null'
+procura 0.9.0; vale "versão menor não avisa" '.nova == null'
+procura 1.10.0; vale "avisa a versão maior" --arg v "$agora" '.versao == $v and .nova == "1.10.0"'
+pede estado; vale "o aviso aparece" '.atualizacao.versao == "1.10.0" and .atualizacao.fase == "disponivel"'
+eu=outro; pede atualiza '{"sim":false}'; eu=celular; pede estado; vale "\"Não\" numa tela esconde em todas" '.atualizacao == null'
+procura 1.10.0; pede estado; vale "procurar de novo volta a avisar" '.atualizacao.fase == "disponivel"'
+if [ ! -e /usr/lib/multitrack/atualiza ]; then # sem o ajudante instalado, o pedido tem de falhar sem derrubar nada
+  pede atualiza '{"sim":true}'; for _ in $(seq 50); do pede estado; se '.atualizacao.fase == "erro"' && break; sleep 0.2; done
+  vale "se não deu para atualizar, diz por quê e continua aberto" '.atualizacao.fase == "erro" and (.atualizacao.texto | length > 0)'
+fi
+pede atualiza '{"sim":false}'; rm -f "$t/atualizacao.txt"
 
 # ---------- explorador
 parte "Explorador"
@@ -374,6 +414,68 @@ salta "$(indice 'Refrão' 0)" "o primeiro refrão, para trás" "$r1,$r2"
 salta "$(indice 'Refrão' 1)" "o segundo refrão" "$r1,$r2"
 faz para; for _ in $(seq 50); do pede estado; [ "$(q .tocando)" = false ] && break; sleep 0.1; done
 
+# ---------- pasta de cifras em PDF, inventada aqui
+parte "Pasta de cifras em PDF"
+python3 -I - "$t/pasta.pdf" "$t/foto.pdf" <<'FIM'
+import sys
+def pdf(paginas):
+    o = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"]
+    filhos = []
+    for p in paginas:
+        t = b"BT /F1 11 Tf 13 TL 40 800 Td " + b" ".join(b"(" + l.encode("cp1252").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)") + b") Tj T*" for l in p) + b" ET"
+        o.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(t), t))
+        o.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % len(o))
+        filhos.append(b"%d 0 R" % len(o))
+    o[1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(filhos), len(filhos))
+    b, onde = b"%PDF-1.4\n", []
+    for i, x in enumerate(o, 1):
+        onde.append(len(b)); b += b"%d 0 obj\n%s\nendobj\n" % (i, x)
+    x = len(b)
+    b += b"xref\n0 %d\n0000000000 65535 f \n" % (len(o) + 1) + b"".join(b"%010d 00000 n \n" % n for n in onde)
+    return b + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(o) + 1, x)
+open(sys.argv[1], "wb").write(pdf([
+    ["7 - AÇÃO E GRAÇA (B)", "Capotraste na 4ª casa", "", "G          D", "Vem o rio de luz", "", "Em         C9", "Lavar a rua", "", "[Refrão]", "G    D", "Canta a cidade", "!!!"],
+    ["8 - MESA POSTA (C)", "", "C       G", "Mesa posta na sala", "F       C", "Casa aberta pra vir"],
+    ["9- O BARCO e A VELA", "", "D       A", "Sopra o vento leve", "G       D", "Leva o barco daqui"]]))
+open(sys.argv[2], "wb").write(pdf([[]]))
+FIM
+envia() { cru -H "x-eu: $eu" -H "x-nome: $2" -H 'Content-Type: application/pdf' --data-binary "@$1" "$url/api/cifras_envia"; }
+pede cifras_info; vale "começa sem pasta" '. == null'
+envia "$t/pasta.pdf" 'Pasta%20de%20teste.pdf'; vale "manda o PDF do celular" '.musicas == 3 and .nome == "Pasta de teste.pdf"'
+envia "$t/cifra.txt" a.pdf; nega "recusa o que não é PDF"
+envia "$t/foto.pdf" a.pdf; nega "PDF sem texto vira mensagem"; echo "        \"$resp\""
+pede cifras_info; vale "um envio ruim não estraga a pasta que valia" '.musicas == 3'
+if find "$pasta/cifras" -name 'chegando*' | grep -q .; then ruim "não deixa arquivo pela metade"; else bom "não deixa arquivo pela metade"; fi
+acha() { pede cifras_procura "$(corpo --arg x "$1" '{texto: $x}')"; }
+acha "MT_Barco e Vela - Ao Vivo bpm138"; vale "acha com nome sujo e palavra faltando" '.[0].titulo | test("BARCO")'
+acha "Mesa Psta"; vale "acha com erro de digitação" '.[0].titulo | test("MESA")'
+acha "Xilofone Quadrado"; vale "melhor nada que sugestão boba" '. == []'
+pede cifras_procura "$(corpo --arg i "$id" '{id: $i}')"; vale "acha a cifra da música importada" '.[0].pagina == 1 and .[0].tom == "B" and .[0].capo == 4'
+marca_n; mkdir "$m/Mesa Posta"; cp "$curto" "$m/Mesa Posta/Piano.wav"; manda "" "$m/Mesa Posta"; acaba
+pede inicio; mesa="$(q '.biblioteca[] | select(.nome | test("Mesa")) | .id')"
+vale "música nova fica com a pergunta pendente" --arg i "$mesa" 'any(.biblioteca[]; .id == $i and .cifraSugere == "pendente")'
+pede estado; vale "a tela pergunta se é aquela" --arg i "$mesa" '.cifraPede.id == $i and .cifraPede.pagina == 2'
+usa() { pede cifras_usa "$(corpo --arg i "$1" --argjson p "$2" --argjson v "$3" --argjson t "${4:-false}" '{id: $i, pagina: $p, versao: $v, trocar: $t}')"; }
+usa "$mesa" 2 0; vale "\"É esta\" grava a cifra" '.cifra.tom == "C" and (.cifra.texto | contains("Mesa posta na sala"))'
+pede estado; vale "e a pergunta some" '.cifraPede == null'
+usa "$mesa" 1 1; nega "não troca cifra que existe sem perguntar"
+usa "$mesa" 1 1 true; vale "capotraste da folha: grava o tom escrito" '.cifra.tom == "G" and .cifra.capo == 4'
+pede cifra_desfaz "$(corpo --arg i "$mesa" '{id: $i, versao: 2}')"; vale "desfazer volta a de antes" '.cifra.texto | contains("Mesa posta na sala")'
+le_cifra; ver="$(q .cifra.versao)"; tr="$(corpo --argjson a "$v1" --argjson b "$r1" '[{linha: $a, parte: "Verso 1"}, {linha: $b, parte: "Refrão"}]')"
+pede cifra_salva "$(corpo --arg i "$id" --rawfile t "$t/cifra.txt" --argjson r "$tr" --argjson v "$ver" --argjson m "$marcas" '{id: $i, texto: $t, tom: "G", capo: 2, marcas: $m, trechos: $r, versao: $v}')"
+vale "guarda os trechos por parte" --argjson r "$tr" '.cifra.trechos == $r'
+
+parte "Tom"
+# quem muda os acordes na tela é o tela.js; aqui, que os 13 tons chegam a todas as telas e a cifra gravada não muda
+base="$(jq -c .cifra.texto <<<"$resp")"
+for st in -6 -5 -4 -3 -2 -1 0 1 2 3 4 5 6; do
+  espera=600; pede tom "$(corpo --arg i "$id" --argjson s "$st" '{id: $i, semis: $s}')"; espera=30
+  deu || { ruim "tom $st" "$cod $resp"; continue; }
+  eu=outro; pede inicio; eu=celular
+  vale "tom $st nas duas telas, cifra intacta" --argjson s "$st" --argjson b "$base" '.musica.semis == $s and .musica.cifra.texto == $b'
+done
+espera=600; pede tom "$(corpo --arg i "$id" '{id: $i, semis: 0}')"; espera=30
+
 # ---------- velocidade: a cifra acompanha
 pede abre "$(corpo --arg i "$pequena" '{id: $i}')"; muda "$pequena" 100 '[]'
 salva "" "[{\"ini\":480000,\"linha\":$v1}]" 0 "$pequena"
@@ -385,21 +487,27 @@ parte "Fechar e abrir de novo"
 fecha
 f="$pasta/musicas/$pequena/musica.json"
 jq -c 'del(.cifra)' "$f" >"$t/velha.json" && cp "$t/velha.json" "$f" # ficha de antes da 0.9
-echo '{"ligada":true}' >"$pasta/rede.json"
+echo '{"ligada":false}' >"$pasta/rede.json"
 corpo --arg c "$m" '{padrao: $c}' >"$pasta/explorador.json"
+f="$pasta/repertorios.json"; jq -c '.atual = 1' "$f" >"$t/reps.json" && cp "$t/reps.json" "$f" # o que tem música
 if abre_programa; then
-  bom "abre com o rede.json sem PIN"
+  bom "abre de novo com o painel no ar"
+  pede inicio; vale "quem desligou o início automático não é religado" '.iniciaJunto == false'
+  for _ in $(seq 100); do se '.musica.id != null' && break; sleep 0.2; pede inicio; done
+  vale "abre com uma música pronta" '.musica.id | type == "string"'
+  pede estado; vale "e parada" '.tocando == false'
+  pede cifras_info; vale "a pasta de cifras continua lá" '.musicas == 3'
   pede pastas; vale "começa na pasta padrão" --arg p "$m" '.caminho == $p and .padrao == true'
   lista /; vale "\"/\" continua nos lugares" '.caminho == "" and .itens[0].tipo == "lugar"'
   le_cifra; vale "a cifra continua lá" --argjson m "$marcas" '.cifra.marcas == $m and .cifra.capo == 2'
   pede abre "$(corpo --arg i "$pequena" '{id: $i}')"; vale "ficha antiga abre igual" '.faixas | length == 1'
   le_cifra "$pequena"; vale "ficha antiga vem sem cifra" '.cifraLinhas == []'
-else ruim "abre com o rede.json sem PIN" "$(tail -n 5 "$t/saida")"; fi
-fecha
-echo '{"ligada":false}' >"$pasta/rede.json"
-if abre_programa 6; then ruim "desligada, não abre porta nenhuma" "porta $porta"
-elif kill -0 "$app" 2>/dev/null; then bom "desligada, não abre porta nenhuma"
-else ruim "abre com a rede desligada" "$(tail -n 5 "$t/saida")"; fi
+else ruim "abre de novo com o painel no ar" "$(tail -n 5 "$t/saida")"; fi
+pede reinicia
+if deu; then
+  r=""; for _ in $(seq 100); do kill -0 "$app" 2>/dev/null || { wait "$app"; r=$?; app=""; break; }; sleep 0.1; done
+  if [ "$r" = 75 ]; then bom "reiniciar pela web sai com 75"; else ruim "reiniciar pela web sai com 75" "saiu com ${r:-nada em 10 s}"; fi
+else ruim "reiniciar pela web" "$cod $resp"; fi
 fecha
 # sem MULTITRACK_PASTA e sem pasta Documentos: tem de criar a dela em vez de cair. O D-Bus próprio não acorda o programa da pessoa.
 if command -v dbus-daemon >/dev/null; then
@@ -412,6 +520,12 @@ if command -v dbus-daemon >/dev/null; then
   else ruim "abre sem a pasta Documentos definida" "$(tail -n 5 "$t/saida")"; fi
   fecha; kill "$(tail -n1 <<<"$barramento")"
 fi
+# ---------- o laço que abre de novo, com um programa de mentira
+parte "Abrir de novo sozinho"
+sed "s#/usr/lib/multitrack/multitrack#$t/falso#g; s#^acordado=.*#acordado=false#; s#/usr/bin/multitrack#$t/laco#g" "$aqui/laco.sh" >"$t/laco"
+printf '#!/bin/sh\necho x >>"%s/vezes"\ncase $(wc -l <"%s/vezes") in 1) exit 75 ;; 2) exit 3 ;; 3) kill -9 $$ ;; esac\nexit 0\n' "$t" "$t" >"$t/falso"; chmod +x "$t/falso" "$t/laco"
+timeout 60 "$t/laco"; r=$?
+if [ $r = 0 ] && [ "$(wc -l <"$t/vezes")" = 4 ]; then bom "reabre no 75 e na queda, e encerra no 0"; else ruim "reabre no 75 e na queda, e encerra no 0" "saiu com $r depois de $(wc -l <"$t/vezes")"; fi
 if grep -q panicked "$t/saida"; then ruim "sem pane no programa" "$(grep -A1 panicked "$t/saida")"; else bom "sem pane no programa"; fi
 
 echo; echo "$bons certos, $ruins com problema"

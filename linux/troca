@@ -1,0 +1,112 @@
+#!/bin/bash
+# Troca a versão do Multitrack, como root e fora do programa. Só o "atualiza" e o
+# multitrack-volta.service chamam; ninguém mais tem permissão.
+#   instala: instala guarda/nova.deb e chama o "confere". Sai com 0, 13 ou 14 (ver "atualiza")
+#   confere: se a versão nova ficar caindo, ou o painel dela não responder em 4 minutos,
+#            volta para guarda/anterior.deb
+#   boot:    continua o que o desligamento interrompeu
+#   volta:   volta para guarda/anterior.deb
+# "trocando" existe até a versão nova ser confirmada ou desfeita: "instalando" ou "conferindo".
+# "falhou" guarda a versão que não abriu direito, para o programa avisar e não insistir nela.
+set -u
+umask 022
+cd /
+export LC_ALL=C HOME=/root DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+casa=/var/lib/multitrack
+guarda=$casa/guarda
+ocupado='Could not get lock\|Unable to acquire\|is locked by'
+
+instalada() { dpkg-query -W -f='${db:Status-Status} ${Version}' multitrack 2>/dev/null | sed -n 's/^installed //p'; }
+versao() { dpkg-deb -f "$1" Version; }
+aberto() { pgrep -f '^/bin/sh (/usr)?/bin/multitrack( |$)' >/dev/null; }
+programa='^/usr/lib/multitrack/multitrack( |$)'
+derruba() { pkill -KILL -f "$programa"; } # o laço abre de novo
+painel() { # versão que o painel diz ter
+  local p v
+  for p in {7373..7382}; do
+    v="$(curl -q -fs --noproxy '*' -m 2 "http://127.0.0.1:$p/versao" | head -c 40)" && [ -n "$v" ] && { echo "$v"; return; }
+  done
+}
+volta() {
+  local n
+  for ((n = 0; n < 30; n++)); do
+    [ -z "$(ls /var/lib/dpkg/updates)" ] || dpkg --configure -a
+    dpkg --force-downgrade --force-confold -i $guarda/anterior.deb 2>&1 | tee $guarda/saida
+    if [ "$(instalada)" = "$(versao $guarda/anterior.deb)" ]; then
+      sync
+      # antes de tirar "trocando": com ele, o laço abre de novo aconteça o que acontecer
+      derruba
+      sleep 1
+      rm -f $casa/trocando $guarda/nova.deb
+      return 0
+    fi
+    # esperar só adianta se é o Linux instalando outra coisa
+    grep -q "$ocupado" $guarda/saida || [ $n -lt 2 ] || break
+    sleep 10
+  done
+  return 1 # "trocando" fica: o próximo boot ou a próxima atualização tenta de novo
+}
+confere() { systemd-run --quiet --collect --unit=multitrack-confere $guarda/troca confere; }
+
+case "${1:-}" in
+instala)
+  tinha="$(instalada)"
+  echo instalando >$casa/trocando || exit 15
+  sync
+  # só há o que terminar se uma instalação do sistema parou no meio
+  [ -z "$(ls /var/lib/dpkg/updates)" ] || dpkg --configure -a
+  apt-get -q -y --no-remove -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold install $guarda/nova.deb 2>&1 | tee $guarda/saida
+  if [ "$(instalada)" = "$(versao $guarda/nova.deb)" ]; then
+    echo conferindo >$casa/trocando
+    sync
+    confere
+    exit 0
+  fi
+  grep -q "$ocupado" $guarda/saida && r=14 || r=13
+  if [ "$(instalada)" = "$tinha" ]; then rm -f $casa/trocando; else volta; fi
+  exit $r
+  ;;
+confere)
+  nova="$(versao $guarda/nova.deb)"
+  bons=0 caido=0 respondeu='' visto=0 comeco=0
+  SECONDS=0
+  fica() {
+    mv $guarda/nova.deb $guarda/anterior.deb
+    rm -f $casa/trocando $casa/falhou
+    exit 0
+  }
+  while :; do
+    sleep 2
+    # sem o laço, a sessão acabou ou ainda não abriu depois do boot: não dá para culpar a versão
+    if ! aberto; then
+      if [ $((SECONDS - visto)) -ge 600 ]; then
+        [ -z "$respondeu" ] || fica
+        volta
+        exit
+      fi
+      bons=0 caido=0 comeco=$SECONDS
+      continue
+    fi
+    visto=$SECONDS
+    passou=$((SECONDS - comeco))
+    v="$(painel)"
+    if [ "$v" = "$nova" ]; then
+      bons=$((bons + 1)) respondeu=1
+      [ $bons -lt 10 ] || fica # 20 s respondendo sem cair
+    else
+      bons=0
+      # a versão antiga devia ter fechado sozinha
+      [ -n "$v" ] && [ $passou -ge 20 ] && derruba
+    fi
+    # as pausas do laço entre as quedas: quem está vivo, mesmo lento, não soma aqui
+    pgrep -f "$programa" >/dev/null || caido=$((caido + 1))
+    if [ $caido -ge 9 ] || { [ $passou -ge 240 ] && [ $bons = 0 ]; } || [ $passou -ge 360 ]; then break; fi
+  done
+  echo "a $nova não abriu direito: caído $caido vezes em $passou s"
+  echo "$nova" >$casa/falhou
+  volta
+  ;;
+boot) if [ "$(cat $casa/trocando)" = conferindo ] && [ -e $guarda/nova.deb ]; then confere; else volta; fi ;;
+volta) volta ;;
+*) exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+[Unit]
+Description=Multitrack: termina de conferir ou desfaz uma atualização interrompida
+ConditionPathExists=/var/lib/multitrack/trocando
+ConditionPathExists=/var/lib/multitrack/guarda/troca
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/lib/multitrack/guarda/troca boot
+TimeoutStartSec=400

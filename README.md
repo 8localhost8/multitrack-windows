@@ -27,7 +27,8 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
-| 🎸 **Cifra** | Letra com os acordes em cima, seguindo a música até quando ela salta de parte. Mostra o tom e o capotraste |
+| 🎸 **Cifra** | Mostra o trecho da parte que está tocando, até quando a música salta. Mudou o tom, mudam os acordes. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. No Linux, instala e volta sozinho, sem senha |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
 ## Instalar no Windows
@@ -49,7 +50,9 @@ Para Xubuntu, Ubuntu e parecidos, 22.04 ou mais novo, de 64 bits.
 2. Dê dois cliques em **Instalar Multitrack** e digite a senha do Linux. Ele baixa a versão mais nova daqui e confere o arquivo.
 3. Abra pelo menu, em **Multimídia**.
 
-Para atualizar, feche o programa e use **Atualizar Multitrack**, no mesmo menu. Para remover só o aplicativo: `sudo apt remove multitrack`.
+Quando sair uma versão nova, o programa avisa: toque em **Sim** e ele atualiza e abre de novo, sem pedir senha. O painel some por alguns minutos e volta sozinho. Se a versão nova não abrir direito, ele volta sozinho para a de antes. Quem está na 0.9.0 ou antes faz a primeira vez pelo **Atualizar Multitrack**, no mesmo menu, com o programa fechado.
+
+O Multitrack passa a abrir junto com o Linux. Para desligar, use **Ajustes**. Para remover só o aplicativo: `sudo apt remove multitrack`.
 
 ## Primeiros passos
 
@@ -66,13 +69,42 @@ Para atualizar, feche o programa e use **Atualizar Multitrack**, no mesmo menu. 
 
 ## Usar pelo celular
 
-1. No computador, abra **Ajustes** e ligue o controle pela rede.
-2. Com o celular no mesmo Wi-Fi, aponte a câmera para o QR ou digite o endereço que aparece.
+1. No computador, abra **Ajustes**: o endereço e o QR estão lá. O controle pela rede fica sempre ligado.
+2. Com o celular no mesmo Wi-Fi, aponte a câmera para o QR ou digite o endereço.
 3. Em **+ Música**, escolha as pastas e o repertório. O computador importa sozinho, mesmo se a tela do celular apagar.
 
-O programa usa a primeira porta livre entre 7373 e 7382. Se o celular não abrir a página no Linux, o firewall pode estar ligado: rode `sudo ufw allow Multitrack` uma vez. Rede de visitantes costuma separar os aparelhos: use a mesma rede do computador.
+O endereço costuma terminar em `:7373`. Se essa porta estiver ocupada, o programa usa a próxima livre, até 7382. Se o celular não abrir a página no Linux, o firewall pode estar ligado: rode `sudo ufw allow Multitrack` uma vez. Rede de visitantes costuma separar os aparelhos: use a mesma rede do computador.
 
-Para a cifra, cole o texto ou abra um arquivo `.txt` ou `.cho`. O programa encaixa os versos nas partes; confira tocando.
+Para a cifra, escolha em **Ajustes** o PDF da sua pasta, ou cole o texto na aba **Cifra**. Depois diga uma vez a que parte cada trecho pertence. PDF feito só de fotos não serve: ele precisa ter texto.
+
+## Notebook escondido
+
+Dá para deixar um notebook com Xubuntu guardado, ligado na mesa de som, e usar tudo pelo celular. Prepare uma vez, ainda com ele à mão:
+
+1. **Entrar sem senha.** Abra o Terminal e cole a linha abaixo. Ela faz o Linux entrar sozinho no seu usuário quando liga.
+
+   ```bash
+   sudo mkdir -p /etc/lightdm/lightdm.conf.d && printf '[LightDM]\nlogind-check-graphical=true\n[Seat:*]\nautologin-user=%s\n' "$USER" | sudo tee /etc/lightdm/lightdm.conf.d/50-entrar-sozinho.conf
+   ```
+
+2. **Wi-Fi para todos.** Em **Conexões de rede**, abra o seu Wi-Fi. Na aba **Geral**, marque **Todos os usuários podem conectar a esta rede** e **Conectar automaticamente**. Na aba da segurança, clique no ícone dentro da senha e escolha **Armazenar a senha para todos os usuários**. Assim ele conecta sozinho, sem pedir nada na tela. Se puder, use cabo.
+3. **Endereço fixo.** No roteador, reserve o IP do notebook (procure por "reserva de DHCP"). Guarde o endereço nos favoritos do celular. O endereço com o nome do computador, que termina em `.local`, também funciona em muitos aparelhos, mas não em todos.
+4. **Tampa.** Em **Gerenciador de Energia**, escolha **Desligar a tela** para quando a tampa for fechada, na bateria e na tomada. Com o Multitrack aberto, o notebook não dorme.
+5. **Firewall.** Se você usa o `ufw`, rode `sudo ufw allow Multitrack`.
+6. **Som.** Deixe o volume do Linux no máximo e sem mudo, com o cabo da mesa ligado. Escolha a saída em **Saídas** e use **Tocar som de teste**.
+7. **Tomada.** Deixe o carregador ligado. Se a bateria acabar, só o botão de ligar traz o notebook de volta. Alguns têm, na BIOS, a opção de ligar sozinho quando a energia volta.
+
+**Teste antes de esconder**, usando só o celular:
+
+- Desligue e ligue o notebook, umas cinco vezes. O painel abre sem ninguém tocar nele?
+- Feche a tampa e espere 20 minutos. O painel responde e a música toca?
+- Tire o carregador por um minuto e ponha de volta. Continua tudo certo?
+- Desligue e ligue o roteador. O endereço é o mesmo?
+- Em **Ajustes**, use **Reiniciar**. O programa volta sozinho?
+- Quando sair uma versão nova, faça a primeira atualização sem senha com o notebook ainda à mão.
+
+> [!CAUTION]
+> Entrar sem senha deixa o notebook aberto para quem mexer nele. Guarde em lugar fechado e não deixe nada pessoal nele.
 
 > [!WARNING]
 > Versão de teste. Faça um ensaio inteiro antes de usar em culto ou show.
@@ -103,10 +135,10 @@ O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/
 
 ## Privacidade
 
-As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada para fora. O controle pelo celular começa desligado e só atende a rede local.
+As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada seu para fora: ao abrir, só pergunta ao GitHub se há versão nova. O controle pelo celular fica sempre ligado e só atende a rede local.
 
 > [!IMPORTANT]
-> Com o controle ligado, quem estiver no mesmo Wi-Fi pode comandar o programa e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
+> Quem estiver no mesmo Wi-Fi pode comandar o programa, mudar os ajustes, apagar músicas e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
 
 ## Créditos
 
