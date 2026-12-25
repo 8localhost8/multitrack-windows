@@ -24,9 +24,9 @@ pub const LIMITES: Limites = Limites { arquivos: 300, bytes: 6_000_000_000, sobr
 fn bsdtar() -> PathBuf {
     if cfg!(windows) { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\tar.exe") } else { "/usr/bin/bsdtar".into() }
 }
-/// Sem ele, a tela manda extrair no computador. No Windows ainda fica desligado.
+/// Sem ele, a tela manda extrair no computador.
 pub fn ligado() -> bool {
-    cfg!(test) || cfg!(target_os = "linux") && bsdtar().exists()
+    cfg!(test) || bsdtar().exists()
 }
 pub fn e_zip(p: &Path) -> bool {
     p.extension().is_some_and(|x| ["zip", "rar", "7z"].iter().any(|z| x.eq_ignore_ascii_case(z)))
@@ -76,6 +76,44 @@ fn comando() -> Command {
         let mut c = Command::new(bsdtar());
         c.creation_flags(0x0800_4000);
         c
+    }
+}
+/// O que o `prlimit` faz no Linux: limite de memória para um programa que lê arquivo dos outros.
+/// Ele também não sobrevive ao Multitrack.
+#[cfg(windows)]
+pub struct Cerca(windows_sys::Win32::Foundation::HANDLE);
+#[cfg(windows)]
+impl Cerca {
+    pub fn nova(f: &mut std::process::Child, bytes: usize) -> R<Cerca> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: estrutura zerada é válida; o tamanho passado é o dela; `f` está aberto
+        let c = unsafe {
+            let c = Cerca(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
+            let mut l: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
+            l.JobMemoryLimit = bytes;
+            let ok = !c.0.is_null()
+                && SetInformationJobObject(c.0, JobObjectExtendedLimitInformation, (&raw const l).cast(), std::mem::size_of_val(&l) as u32) != 0
+                && AssignProcessToJobObject(c.0, f.as_raw_handle()) != 0;
+            ok.then_some(c)
+        };
+        // quem já terminou não precisa mais de limite
+        if c.is_none() && !matches!(f.try_wait(), Ok(Some(_))) {
+            let _ = f.kill();
+            let _ = f.wait();
+            return Err("O Windows não deixou abrir o arquivo com segurança. Tente de novo.".into());
+        }
+        Ok(c.unwrap_or(Cerca(std::ptr::null_mut())))
+    }
+}
+#[cfg(windows)]
+impl Drop for Cerca {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: identificador nosso, fechado uma vez só
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+        }
     }
 }
 /// Congela e descongela o programa que está abrindo o arquivo.
@@ -158,6 +196,8 @@ pub fn abre(raiz: &Path, zip: &Path, lim: &Limites, parar: &AtomicBool, tocando:
         c.args(["--include", &format!("*.{t}")]);
     }
     let mut f = c.arg("-C").arg(&solto).arg("-f").arg(zip).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|_| "Falta o programa que abre zip (libarchive-tools). Instale o Multitrack de novo.")?;
+    #[cfg(windows)]
+    let _cerca = Cerca::nova(&mut f, 1 << 30)?;
     let mut fala = f.stderr.take().unwrap();
     let ouve = std::thread::spawn(move || {
         let mut b = vec![];
@@ -361,6 +401,21 @@ pub mod teste {
             drop(r);
             assert!(!c.0.join("fora.wav").exists() && !c.0.join("mt/fora.wav").exists() && !Path::new("/fora-multitrack.wav").exists(), "{n}");
         }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn cerca_limita_e_encerra() {
+        let ps = |c: &str| Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").args(["-NoProfile", "-Command", c]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let pede = "Start-Sleep 1; $ErrorActionPreference='Stop'; $x = [byte[]]::new(900MB); exit 7";
+        let (mut cabe, mut nao) = (ps(pede), ps(pede));
+        let _c = (Cerca::nova(&mut cabe, 4 << 30).unwrap(), Cerca::nova(&mut nao, 500 << 20).unwrap());
+        assert_eq!(cabe.wait().unwrap().code(), Some(7));
+        assert_ne!(nao.wait().unwrap().code(), Some(7));
+        let mut f = ps("Start-Sleep 60");
+        let ini = Instant::now();
+        drop(Cerca::nova(&mut f, 1 << 30).unwrap());
+        f.wait().unwrap();
+        assert!(ini.elapsed() < Duration::from_secs(20));
     }
     #[test]
     fn recusa_com_motivo_claro() {

@@ -311,9 +311,6 @@ fn extrai(pdf: &Path, txt: &Path) -> R<String> {
     if cfg!(test) {
         return crate::folha::le(pdf);
     }
-    if cfg!(windows) {
-        return Err("A pasta em PDF ainda não abre no Windows. Use o Multitrack do Linux.".into());
-    }
     let eu = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     let mut c = {
@@ -329,6 +326,8 @@ fn extrai(pdf: &Path, txt: &Path) -> R<String> {
         c
     };
     let mut f = c.arg("--le-pdf").arg(pdf).arg(txt).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "Não consegui abrir o leitor de PDF")?;
+    #[cfg(windows)]
+    let _cerca = crate::compacto::Cerca::nova(&mut f, 1 << 30)?;
     let fim = Instant::now() + Duration::from_secs(180);
     let r = loop {
         if let Some(r) = f.try_wait().map_err(|e| e.to_string())? {
