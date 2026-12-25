@@ -53,8 +53,6 @@ pub fn com_pacote(base: &[(String, Vec<f32>)], pasta: Option<&Path>) -> Jogo {
             "soloo" => "solo",
             "sob-o-tom" => "sobe-o-tom",
             "repete" => "novamente",
-            "introducao" => "intro",
-            "fim" => "final",
             x => x,
         }
         .to_string();
@@ -70,6 +68,14 @@ pub fn com_pacote(base: &[(String, Vec<f32>)], pasta: Option<&Path>) -> Jogo {
         let g = (alvo / nivel(&d).max(1e-5)).min(0.95 / mx);
         d.iter_mut().for_each(|x| *x *= g);
         do_pacote.push((nome, texto, d));
+    }
+    // pacote que só tem "Introdução" ou só "Fim" também cobre "Intro" e "Final"
+    for (de, para) in [("introducao", "intro"), ("fim", "final")] {
+        if !do_pacote.iter().any(|x| x.0 == para) {
+            if let Some(x) = do_pacote.iter().find(|x| x.0 == de).cloned() {
+                do_pacote.push((para.into(), x.1, x.2));
+            }
+        }
     }
     for (nome, _, d) in &do_pacote {
         for x in v.iter_mut() {
@@ -99,10 +105,10 @@ pub fn numeros(nomes: &[String]) -> [usize; 6] {
     ["um", "dois", "tres", "quatro", "cinco", "seis"].map(|n| acha(nomes, n).expect("faltam os números da contagem"))
 }
 
-/// "Pré-refrão 2" vira "pre-refrao-2"; sem gravação desse número, fala só "pre-refrao"
+/// "Pré-refrão 2" vira "pre-refrao-2"; sem gravação própria, fala só "pre-refrao". "Refrão final" fala "refrao"
 pub fn da_parte(nomes: &[String], parte: &str) -> Option<usize> {
     let s = crate::projeto::sem_acento(parte).replace(' ', "-");
-    acha(nomes, &s).or_else(|| acha(nomes, s.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('-')))
+    acha(nomes, &s).or_else(|| acha(nomes, s.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('-'))).or_else(|| acha(nomes, s.strip_suffix("-final")?))
 }
 
 /// Vozes no tamanho do andamento: número cabe num tempo, aviso cabe antes do "três, quatro".
@@ -193,7 +199,7 @@ mod teste {
     #[test]
     fn cabem_no_andamento() {
         let v = carrega();
-        assert_eq!(v.len(), 65);
+        assert_eq!(v.len(), 50);
         let nomes: Vec<String> = v.iter().map(|x| x.0.clone()).collect();
         let sons: Vec<Vec<f32>> = v.into_iter().map(|x| x.1).collect();
         let num = numeros(&nomes);

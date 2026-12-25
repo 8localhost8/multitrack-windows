@@ -286,12 +286,12 @@ fn guia_no_compasso_fala_um_antes() {
     assert_eq!(f[0].0, "entra-guitarra");
     assert!(f[0].1 <= 4.0 && f[0].1 > 3.7, "{f:?}");
     assert_eq!(&f[1..3], &[("tres".into(), 5.0), ("quatro".into(), 5.5)]);
-    assert_eq!(f[3].0, "verso-1"); // a parte seguinte continua sendo avisada
+    assert_eq!(f[3].0, "verso"); // a parte seguinte continua sendo avisada
 }
 
 #[test]
 fn guia_junto_com_a_parte_fala_as_duas() {
-    let mut b = com_guias(&[("entra-voz", 5), ("segura", 3), ("entra-bateria", 1)]);
+    let mut b = com_guias(&[("entra-guitarra", 5), ("cresce", 3), ("entra-bateria", 1)]);
     b.m.painel.contar.store(2, Relaxed);
     b.manda(Cmd::Toca);
     b.anda(0.01);
@@ -300,7 +300,7 @@ fn guia_junto_com_a_parte_fala_as_duas() {
     let f = b.falas(t0);
     println!("{f:?}");
     let nomes: Vec<_> = f.iter().map(|x| x.0.as_str()).collect();
-    assert_eq!(nomes, ["um", "dois", "tres", "quatro", "entra-bateria", "segura", "tres", "quatro", "verso-1", "entra-voz"]);
+    assert_eq!(nomes, ["um", "dois", "tres", "quatro", "entra-bateria", "cresce", "tres", "quatro", "verso", "entra-guitarra"]);
     assert_eq!((f[0].1, f[1].1), (-4.0, -3.0));
     let fala = |i: usize| b.m.m.as_ref().unwrap().vozes[b.m.diario[i].0].len() as f64 / 48000.0;
     // nenhuma fala atravessa a seguinte nem a entrada
