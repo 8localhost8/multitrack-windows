@@ -15,6 +15,7 @@ t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 chmod 755 "$t"
 install -Dm755 "$CARGO_TARGET_DIR/release/multitrack" "$t/usr/bin/multitrack"
+install -Dm755 "$raiz/linux/atualizar.sh" "$t/usr/bin/multitrack-atualizar"
 install -Dm644 "$raiz/app/icons/icon.png" "$t/usr/share/pixmaps/multitrack.png"
 install -Dm644 /dev/stdin "$t/usr/share/applications/multitrack.desktop" <<'FIM'
 [Desktop Entry]
@@ -26,6 +27,16 @@ Icon=multitrack
 Categories=AudioVideo;Audio;
 Terminal=false
 FIM
+install -Dm644 /dev/stdin "$t/usr/share/applications/multitrack-atualizar.desktop" <<'FIM'
+[Desktop Entry]
+Type=Application
+Name=Atualizar Multitrack
+Comment=Baixa e instala a versão mais nova
+Exec=multitrack-atualizar
+Icon=multitrack
+Categories=AudioVideo;Audio;
+Terminal=false
+FIM
 install -Dm644 /dev/stdin "$t/DEBIAN/control" <<FIM
 Package: multitrack
 Version: $versao
@@ -33,12 +44,20 @@ Architecture: amd64
 Maintainer: Arthur Almeida <8localhost8@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, libstdc++6, libglib2.0-bin, systemd, x11-xserver-utils
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, libstdc++6, libglib2.0-bin, systemd, x11-xserver-utils, curl, zenity, pkexec | policykit-1
 Recommends: pipewire-alsa | pulseaudio
 Description: Toca multitracks ao vivo
  Salta entre as partes, fala as guias, troca a letra no Holyrics e
  pode ser controlado pelo celular.
 FIM
 mkdir -p "$sai"
-dpkg-deb --root-owner-group --build "$t" "$sai/multitrack_${versao}_amd64.deb"
-(cd "$sai" && sha256sum ./*.deb > SHA256SUMS.txt)
+dpkg-deb --root-owner-group --build "$t" "$sai/Multitrack-Linux.deb"
+# o que o atualizador lê: versão e código de conferência
+echo "$versao $(sha256sum "$sai/Multitrack-Linux.deb" | cut -d' ' -f1)" > "$sai/Multitrack-Linux.txt"
+
+# instalador de dois cliques; vai em .tar.gz para não perder a permissão de executar
+c="$t/instalar"
+mkdir "$c"
+{ echo 'static const char atualizar[] = {'; od -An -v -tx1 "$raiz/linux/atualizar.sh" | sed 's/ \(..\)/0x\1,/g'; echo '0};'; } > "$c/atualizar.h"
+gcc -O2 -s -no-pie -Wall -Werror -I"$c" "$raiz/linux/instalar.c" -o "$c/Instalar Multitrack"
+tar -C "$c" --owner=0 --group=0 --numeric-owner -czf "$sai/Instalar-Multitrack-Linux.tar.gz" "Instalar Multitrack"

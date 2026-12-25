@@ -3,11 +3,12 @@
 <p align="center">
   <a href="https://github.com/8localhost8/multitrack-windows/releases/latest"><img src="https://img.shields.io/github/v/release/8localhost8/multitrack-windows?label=vers%C3%A3o&color=1fe5a6&style=flat-square&cacheSeconds=3600" alt="Versão"></a>
   <img src="https://img.shields.io/badge/Windows-10%20e%2011-12bcd8?style=flat-square" alt="Windows 10 e 11">
+  <img src="https://img.shields.io/badge/Linux-Ubuntu%20e%20Xubuntu%2022.04%2B-12bcd8?style=flat-square" alt="Ubuntu e Xubuntu 22.04 ou mais novo">
   <img src="https://img.shields.io/badge/feito%20com-Rust%20e%20Tauri-f5265f?style=flat-square" alt="Feito com Rust e Tauri">
   <img src="https://img.shields.io/badge/situa%C3%A7%C3%A3o-em%20teste-f5c518?style=flat-square" alt="Em teste">
 </p>
 
-<p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe">⬇️ Baixar o instalador</a></b></p>
+<p align="center"><b><a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe">⬇️ Baixar para Windows</a> · <a href="https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack-Linux.tar.gz">⬇️ Baixar para Linux</a></b></p>
 
 Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confira as partes e toque. Uma voz em português avisa o que vem: *"Refrão... três, quatro"*.
 
@@ -18,7 +19,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🎚️ **Mixer simples** | Volume, ganho de até 10 dB, mudo, solo e lado (esquerda ou direita) em cada faixa |
 | 🗣️ **Voz guia em português** | Fala a parte um compasso antes e conta a entrada |
 | ⏭️ **Salto no tempo certo** | Um clique na parte: ela entra quando a atual acabar. Dois cliques: no próximo compasso. Sempre com um fade leve |
-| 🪄 **Partes automáticas** | Lê o projeto do Ableton que vem na multitrack ou ouve a faixa guia |
+| 🪄 **Partes, tom e capa automáticos** | Lê o projeto do Ableton que vem na multitrack ou ouve as faixas e a guia |
 | ✂️ **Mover e cortar faixas** | Escolhe quando cada faixa entra e termina, sem apagar o áudio |
 | 🎼 **Tom e velocidade** | Muda um sem mexer no outro |
 | 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones |
@@ -27,7 +28,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede, com PIN |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
-## Instalar
+## Instalar no Windows
 
 1. Baixe o **[Instalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack.exe)** e abra.
 2. Clique em **Instalar**. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
@@ -37,6 +38,16 @@ Não pede senha de administrador. Para atualizar, abra o instalador de novo. Par
 
 > [!NOTE]
 > O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.
+
+## Instalar no Linux
+
+Para Xubuntu, Ubuntu e parecidos, 22.04 ou mais novo, de 64 bits.
+
+1. Baixe o **[Instalar-Multitrack-Linux.tar.gz](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Instalar-Multitrack-Linux.tar.gz)**, clique com o botão direito e escolha **Extrair aqui**.
+2. Dê dois cliques em **Instalar Multitrack** e digite a senha do Linux. Ele baixa a versão mais nova daqui e confere o arquivo.
+3. Abra pelo menu, em **Multimídia**.
+
+Para atualizar, use **Atualizar Multitrack**, no mesmo menu. Para remover só o aplicativo: `sudo apt remove multitrack`.
 
 ## Primeiros passos
 
@@ -67,7 +78,7 @@ Precisa do [Rust](https://rustup.rs) e do [llvm-mingw](https://github.com/mstors
 powershell -ExecutionPolicy Bypass -File compilar.ps1
 ```
 
-O programa e o instalador saem na pasta `lancamento`.
+O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/empacotar.sh`: tudo sai em `lancamento-linux`.
 
 | Pasta | O que tem |
 |---|---|
