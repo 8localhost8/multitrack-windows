@@ -27,7 +27,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
-| 🎸 **Cifra** | Mostra o trecho da parte que está tocando, até quando a música salta. Mudou o tom, mudam os acordes. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 🎸 **Cifra** | Mostra a folha inteira e destaca a parte que está tocando, até quando a música salta. Mudou o tom, mudam os acordes. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
 | 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. No Linux, instala e volta sozinho, sem senha |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
@@ -75,7 +75,7 @@ O Multitrack passa a abrir junto com o Linux. Para desligar, use **Ajustes**. Pa
 
 O endereço costuma terminar em `:7373`. Se essa porta estiver ocupada, o programa usa a próxima livre, até 7382. Se o celular não abrir a página no Linux, o firewall pode estar ligado: rode `sudo ufw allow Multitrack` uma vez. Rede de visitantes costuma separar os aparelhos: use a mesma rede do computador.
 
-Para a cifra, escolha em **Ajustes** o PDF da sua pasta, ou cole o texto na aba **Cifra**. Depois diga uma vez a que parte cada trecho pertence. PDF feito só de fotos não serve: ele precisa ter texto.
+Para a cifra, abra a aba **Cifra** e escolha o PDF da sua pasta de louvor, uma vez só. Toque na cifra da música, e o app pergunta onde começa cada parte: é só tocar na linha. PDF feito só de fotos não serve: ele precisa ter texto.
 
 ## Notebook escondido
 

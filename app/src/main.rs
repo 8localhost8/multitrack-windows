@@ -913,8 +913,10 @@ fn mesma_versao(f: &Ficha, v: Option<u64>) -> R<()> {
 fn trechos_certos(mut v: Vec<cifra::Trecho>, certas: &std::collections::HashSet<usize>) -> Vec<cifra::Trecho> {
     v.iter_mut().for_each(|t| t.parte = t.parte.trim().chars().take(40).collect());
     v.retain(|t| certas.contains(&t.linha));
+    // a mesma linha pode servir a duas partes: Refrão 1 e Refrão 3 com a mesma letra
     v.sort_by_key(|t| t.linha);
-    v.dedup_by_key(|t| t.linha);
+    let mut ja = std::collections::HashSet::new();
+    v.retain(|t| ja.insert((t.linha, t.parte.clone())));
     v.truncate(200);
     v
 }
@@ -924,8 +926,9 @@ fn leva_trechos(antes: &cifra::Cifra, texto: &str, certas: &std::collections::Ha
         return vec![];
     }
     let m = cifra::linhas_que_ficam(&antes.texto, texto);
-    let fins = antes.trechos.iter().skip(1).map(|t| t.linha).chain([antes.texto.split('\n').count()]);
-    antes.trechos.iter().zip(fins).filter_map(|(t, fim)| {
+    let total = antes.texto.split('\n').count();
+    antes.trechos.iter().filter_map(|t| {
+        let fim = antes.trechos.iter().map(|x| x.linha).filter(|l| *l > t.linha).min().unwrap_or(total);
         let linha = (t.linha..fim).filter_map(|l| m.get(&l)).find(|l| certas.contains(l))?;
         Some(cifra::Trecho { linha: *linha, parte: t.parte.clone() })
     }).collect()
@@ -1913,11 +1916,17 @@ mod teste {
         // sem parte ("fora da música") também fica; sumiu a primeira linha, começa na seguinte
         salva(json!({"t": "um\ndois\ntrês\nquatro", "r": [{"linha": 0, "parte": "Verso"}, {"linha": 1, "parte": ""}, {"linha": 3, "parte": "Refrão"}]}));
         assert_eq!(salva(json!({"t": "um\ntrês\nquatro"})), json!([{"linha": 0, "parte": "Verso"}, {"linha": 1, "parte": ""}, {"linha": 2, "parte": "Refrão"}]));
+        // a mesma linha serve a duas partes, e a repetida igual sai
+        let r = json!([{"linha": 0, "parte": "Refrão 1"}, {"linha": 0, "parte": "Refrão 3"}, {"linha": 0, "parte": "Refrão 1"}, {"linha": 1, "parte": "Ponte"}]);
+        let duas = json!([{"linha": 1, "parte": "Refrão 1"}, {"linha": 1, "parte": "Refrão 3"}, {"linha": 2, "parte": "Ponte"}]);
+        salva(json!({"t": "um\ntrês\nquatro", "r": r}));
+        assert_eq!(salva(json!({"t": "zero\num\ntrês\nquatro"})), duas);
+        salva(json!({"t": "um\ntrês\nquatro", "r": [{"linha": 0, "parte": "Verso"}, {"linha": 1, "parte": ""}, {"linha": 2, "parte": "Refrão"}]}));
         web(&a, "abre", json!({"id": id})).unwrap();
         let m = |n: &str, salvar: bool| web(&a, "muda", json!({"salvar": salvar, "m": {"id": id, "bpm": 120.0, "tempos": 4, "den": 4, "inicio": 0.0, "partes": [{"nome": "Verso", "ini": 0}, {"nome": n, "ini": 96000}], "ordem": []}})).unwrap();
         m("Refrão", true);
         let v = m("Coro", true);
-        assert_eq!((&v["cifra"]["trechos"][2]["parte"], &v["cifra"]["versao"]), (&json!("Coro"), &json!(5)));
+        assert_eq!((&v["cifra"]["trechos"][2]["parte"], &v["cifra"]["versao"]), (&json!("Coro"), &json!(8)));
         assert_eq!(web(&a, "cifra", json!({"id": id})).unwrap()["cifra"], v["cifra"]);
     }
     #[test]
