@@ -93,7 +93,7 @@ const comVolumes=v=>({...v,faixas:v.faixas.map((f,i)=>{const c=canais.find(c=>c.
 const res=i=>bib.find(b=>b.id===i);
 // dois cliques são dois pedidos da mesma música: abre uma vez só
 let abrindo=null;function abre(i){if(abrindo?.i===i)return abrindo.p;const p=abreJa(i).finally(()=>{if(abrindo?.p===p)abrindo=null});abrindo={i,p};return p}
-async function abreJa(i){if(rasc)return;if(est.tocando&&i!==id){aviso(CEL?'Toque de novo para trocar: a atual some no fade e a outra começa':'Dê dois cliques para trocar: a atual some no fade e a outra começa');return}
+async function abreJa(i){if(rasc)return;if(rec&&i!==id)return aviso('Termine de marcar a cifra antes de trocar de música');if(est.tocando&&i!==id){aviso(CEL?'Toque de novo para trocar: a atual some no fade e a outra começa':'Dê dois cliques para trocar: a atual some no fade e a outra começa');return}
   await tenta(async()=>{m=await invoke('abre',{id:i,lista:deTodas?'':reps.listas[reps.atual].nome});id=i;est.pos=0;$('#aviso').classList.remove('on');montaMixer();cabeca();desenha();lista()})}
 // nome da música na tela do Holyrics
 const titulo=i=>holy.ligado&&aj.tituloS>=0&&tenta(()=>invoke('titulo',{id:i||'',texto:i?res(i).nome:'',segundos:aj.tituloS}));
@@ -190,7 +190,7 @@ const barraSel=()=>{const q=est.pos;return Math.min(ultima(),Math.max(primeira()
 const vista=()=>rasc?.v||m,dur=()=>vista()?.duracao||1,ordem=()=>vista()?.ordemCerta||[],blocos=()=>vista()?.blocos||[];
 const largo=()=>rasc&&modo!=='ordem'&&modo!=='faixas'&&comp()&&zoomEd;let zoomEd=true;
 // um clique na parte: vai quando a atual acabar. Dois: no próximo compasso. Clicar na que está esperando desiste.
-let parteC=[null,0];function vaiParte(i){const a=performance.now(),dois=parteC[0]===i&&a-parteC[1]<450,sai=!dois&&est.fila===i;parteC=dois?[null,0]:[i,a];faz(dois?'pula_ja':'pula',i);if(!est.tocando)return;const n=blocos()[ordem()[i]]?.nome;aviso(dois?`${n}: no próximo compasso`:sai?`${n}: cancelado`:`${n}: quando esta parte acabar. Dois ${CEL?'toques':'cliques'} vão no próximo compasso`,3500)}
+let parteC=[null,0];function vaiParte(i){if(rec)return rec.passo===1?tocaMarca(i):undefined;const a=performance.now(),dois=parteC[0]===i&&a-parteC[1]<450,sai=!dois&&est.fila===i;parteC=dois?[null,0]:[i,a];faz(dois?'pula_ja':'pula',i);if(!est.tocando)return;const n=blocos()[ordem()[i]]?.nome;aviso(dois?`${n}: no próximo compasso`:sai?`${n}: cancelado`:`${n}: quando esta parte acabar. Dois ${CEL?'toques':'cliques'} vão no próximo compasso`,3500)}
 function desenha(){const cv=$('#cv'),d=$('#dentro'),chips=$('#chips');d.style.width=largo()?Math.max($('#onda').clientWidth,Math.min(15000,ultima()*52))+'px':(rasc?1:zoom)*100+'%';$('#zoom').setAttribute('aria-pressed',rasc?!!largo():zoom>1);const W=d.clientWidth,H=d.clientHeight,r=devicePixelRatio;cv.width=W*r;cv.height=H*r;chips.replaceChildren();if(!m){$('#partes').replaceChildren();return}
   const g=cv.getContext('2d'),its=ordem().map(i=>blocos()[i]),tot=its.reduce((s,i)=>s+i.fim-i.ini,0);g.scale(r,r);let x=0;const bs=[],C=comp(),pb=C/tot*W,cada=[1,2,4,8,16,32].find(k=>pb*k>30)||64,guias=(rasc||m).guias||[];
   its.forEach((it,i)=>{const w=(it.fim-it.ini)/tot*W,t=tipoDe(it.nome),[c,f]=COR[t?.[2]||'nada'];g.fillStyle=f;g.fillRect(x,0,w,H);g.fillStyle=c;const a=it.ini/2400,z=it.fim/2400;
@@ -426,12 +426,24 @@ function sugere(ls,texto,nomes=[]){const ps=divide(ls,texto).map(p=>{const t=p.l
 // partes seguidas com o mesmo nome são uma vez só, a não ser que a folha tenha trechos para todas
 function casaPartes(nomes,trechos){const total={},vez={},grupo={};nomes.forEach((n,k)=>{if(nomes[k-1]!==n)total[n]=(total[n]||0)+1});const com=f=>trechos.flatMap((t,i)=>t.parte&&f(t.parte)?[i]:[]);
   return nomes.map((nome,q)=>{vez[nome]=(vez[nome]??-1)+1;if(nomes[q-1]!==nome)grupo[nome]=(grupo[nome]??-1)+1;const na=l=>l[Math.min(l.length-1,l.length>total[nome]?vez[nome]:grupo[nome])],b=baseDe(nome),k=numDe(nome),exato=com(p=>p===nome);if(!k){const l=com(p=>baseDe(p)===b);if(l.length)return na(l);return b==='Refrão final'?com(p=>baseDe(p)==='Refrão').at(-1)??-1:-1}if(exato.length)return na(exato);const s=com(p=>p===b);return s.length?s[Math.min(s.length-1,k-1)]:-1})}
-// o que perguntar: cada parte cantada uma vez. "Verso" sem número que volta depois costuma ter outra letra
-// `ks`: em que lugares da ordem a resposta vale
-function perguntasDe(nomes,canta){const r=[];let p=null;nomes.forEach((n,k)=>{if(!n||!canta(n))return p=null;if(nomes[k-1]===n&&p)return p.ks.push(k);const ja=r.filter(x=>x.nome===n);if(ja.length<(n==='Verso'?2:1))r.push(p={nome:n,vez:ja.length,ks:[k]});else(p=ja.at(-1)).ks.push(k)});return r}
-const respondida=(p,ps,casa)=>casa[p.ks[0]]>=0&&(!p.vez||casa[p.ks[0]]!==casa[ps.find(x=>x.nome===p.nome).ks[0]]),faltam=(ps,casa)=>ps.filter(p=>!respondida(p,ps,casa));
-// a parte `p` começa em `linha`; sem linha, ela não tem letra. O que só ela usava sai
-function respondeParte(ts,nomes,ps,p,linha){const casa=casaPartes(nomes,ts),de=x=>x.ks.map(k=>casa[k]),meus=new Set(de(p)),outros=new Set(ps.filter(x=>x!==p&&respondida(x,ps,casa)).flatMap(de)),r=ts.filter((t,i)=>!(meus.has(i)&&!outros.has(i))&&!(linha!=null&&t.linha===linha&&(!t.parte||t.parte===p.nome)));if(linha!=null)r.push({linha,parte:p.nome});return r.map(({linha,parte})=>({linha,parte})).sort((a,b)=>a.linha-b.linha)}
+// marcar a cifra: a pessoa aperta a cada linha enquanto a música toca. `cs` são as linhas da folha que se marcam, em ordem
+// ANTES: um aperto até 1,5 s antes da parte já vale para ela
+const ANTES=72000,ehVerso=n=>/^(verso|estrofe)/.test(semAcento(n||''));
+// a música entrou numa parte: a folha segue em frente (null) ou volta para a linha onde essa parte está escrita?
+// `casa`: [primeira linha, onde acaba] da parte na folha, ou null. `ap`: o que já se aprendeu nesta marcação, {nome:{a,f}}
+function paraOnde(nome,canta,cs,textos,cur,casa,ap){if(!canta||cur<0)return null;const n=cur+1,falta=(a,f)=>n>a&&n<=f&&!(n===f&&f-a>1);
+  if(casa){const a=cs.findIndex(i=>i>=casa[0]);let f=cs.findIndex(i=>i>=casa[1]);f=(f<0?cs.length:f)-1;if(a>=0&&f>=a)return n===a||falta(a,f)?null:a}
+  const g=ap[nome]||!ehVerso(nome)&&ap[baseDe(nome)];if(!g)return null;if(n>=cs.length)return g.a;return ehVerso(nome)||falta(g.a,g.f)||textos[n]===textos[g.a]?null:g.a}
+// o que não foi marcado agora: vale a marcação de antes ou, sem ela, a de outra parte com o mesmo nome. Verso não se copia, porque muda a letra
+// `ate`: {bloco: até que ponto dele a música tocou}
+function completaMarcas(novas,velhas,blocos,ate){const r=[...novas],em=(l,b,de)=>l.filter(x=>x.ini>=b.ini+de&&x.ini<b.fim);let copias=0;
+  blocos.forEach((b,i)=>{const de=ate[i]==null?-ANTES:ate[i]-b.ini;if(b.ini+de>=b.fim-ANTES&&ate[i]!=null)return;let l=em(velhas,b,de).map(x=>({...x}));
+    if(!l.length&&!ehVerso(b.nome)){const j=blocos.findLastIndex((x,k)=>k!==i&&x.nome===b.nome&&ate[k]>=x.fim-ANTES&&em(novas,x,-ANTES).length);if(j>=0){const o=blocos[j];l=em(novas,o,-ANTES).map(x=>({ini:x.ini-o.ini+b.ini,linha:x.linha})).filter(x=>x.ini>=b.ini+de&&x.ini<b.fim);copias+=!!l.length}}
+    r.push(...l.filter(x=>x.ini>=0))});
+  r.sort((a,b)=>a.ini-b.ini);return{marcas:r.filter((x,k)=>!k||x.ini!==r[k-1].ini),copias}}
+// a linha de agora. `desde`: ponto da gravação de onde a música vem tocando sem pular
+// `vem`: ainda não começou a cantar, é a próxima
+function linhaNoPonto(marcas,b,p,desde){let ja=null,vem=null;for(const x of marcas){if(x.ini<=p)ja=x;else{vem=x;break}}if(ja&&ja.ini>=Math.min(desde,b.ini-ANTES))return{linha:ja.linha,vem:false};const x=vem||ja;return x&&{linha:x.linha,vem:true}}
 // a cifra de volta em texto, com os acordes `n` semitons acima: serve para juntar outra página escrita com outro capo
 function escreveCifra(ls,texto,n,k){const tx=texto.split('\n');return ls.map((x,q)=>{const vao='\n'.repeat(q?Math.min(2,tx.slice(ls[q-1].i+1,x.i).filter(l=>!l.trim()).length):0);return vao+(()=>{if(x.tipo==='parte')return`[${x.texto}]`;if(x.tipo!=='verso')return x.texto;let a='';for(const c of x.acordes||[]){a=(a&&a.length>=c.pos?a+' ':a.padEnd(c.pos))+transpoe(c.nome,n,k)}return[a,x.texto].filter(l=>l.trim()).join('\n')})()}).join('\n')}
 // ---------- cifra: fim das contas
@@ -441,16 +453,12 @@ const BAIXO={pad:['#abaPad','#painelPad'],voz:['#abaVoz','#painelVoz'],cifra:['#
 function abreBaixo(p){for(const k in BAIXO){const[a,q]=BAIXO[k].map(s=>$(s)),on=k===p;a.setAttribute('aria-selected',on);a.tabIndex=on?0:-1;q.hidden=!on}cifraOn=p==='cifra';$('aside').classList.toggle('comCifra',cifraOn);montaCifra();if(cifraOn&&CEL&&!memo.le('telaLigada')){memo.poe('telaLigada',1);aviso('Deixe a tela do celular sempre ligada, nos ajustes dele, para a cifra não apagar.',8000)}}
 for(const k in BAIXO)$(BAIXO[k][0]).onclick=()=>abreBaixo(k);
 $('.baixo .abas').onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(!d)return;e.preventDefault();e.stopPropagation();const l=Object.keys(BAIXO),n=l[(l.findIndex(k=>!$(BAIXO[k][1]).hidden)+d+l.length)%l.length];abreBaixo(n);$(BAIXO[n][0]).focus()};
-const cifraDe=()=>({texto:'',tom:'',capo:0,marcas:[],trechos:[],versao:0,...m?.cifra}),capoDe=()=>memo.le('capo:'+id,cifraDe().capo),cheiaOn=()=>document.body.classList.contains('cifraCheia');
+const cifraDe=()=>({texto:'',tom:'',capo:0,marcas:[],trechos:[],versao:0,...m?.cifra}),marcasDe=()=>{const c=cifraDe();return c.apertada?c.marcas:[]},capoDe=()=>memo.le('capo:'+id,cifraDe().capo),cheiaOn=()=>document.body.classList.contains('cifraCheia');
 const temPartes=()=>!!m?.partes?.length,nomesTocados=()=>(m?.ordemCerta||[]).map(k=>m.blocos[k]?.nome||'');
 // ninguém disse ainda onde começa cada parte: vale o que dá para tirar do próprio texto
 const trechosDe=()=>{const c=cifraDe(),t=c.trechos||[];return t.some(x=>x.parte)?t:c.texto&&m.cifraLinhas?.length?sugere(m.cifraLinhas,c.texto,nomesTocados()):[]};
-const canta=n=>!/^(intro|inst|final|nada)$/.test(tipoDe(n)?.[2]||'nada'),perguntas=()=>perguntasDe(nomesTocados(),canta),faltaDizer=()=>faltam(perguntas(),casaPartes(nomesTocados(),trechosDe()));
-const mostraCifra=()=>{if(CEL)painel('cifra');else if(!cifraOn)abreBaixo('cifra')};
-// `onde`: a pergunta aberta, "onde começa o Refrão?". Cada resposta já fica salva
-let onde=null,salvandoOnde=false,cifFoi='',cifId=null,casaJa=[],secJa=null,linhaSeg=-1,maoAte=0,maoT;
-// ponto da gravação que está soando, sem sair da parte atual
-const blocoJa=()=>blocos()[ordem()[est.atual]]||blocos()[ordem()[0]]||{ini:0,fim:dur()},pontoJa=p=>{const b=blocoJa();for(const k of ordem().slice(0,est.atual))p-=blocos()[k].fim-blocos()[k].ini;return Math.min(b.fim-1,Math.max(b.ini,b.ini+p))};
+// `rec`: a marcação em andamento. passo 1, onde começa a cantar; passo 2, a música toca e a pessoa aperta
+let rec=null,cifFoi='',cifId=null,casaJa=[],secJa=null,maoAte=0,maoT;
 // a posição da hora do toque, e não a da última resposta do motor
 const posJa=()=>est.tocando&&relogio!=null?Math.min(its0(),est.pos+Math.max(0,Math.min(1500,Math.max(0,performance.now()-relogio-est.ms))*SR/1000-est.contando)):est.pos;
 const chaveLetra=()=>cheiaOn()?'letraCheia':'letraCifra',letraTam=()=>memo.le(chaveLetra(),cheiaOn()?(CEL?20:innerWidth>1500?34:26):16),poeLetra=()=>{$('#cifraTexto').style.fontSize=letraTam()+'px';centra(false)},mudaLetra=d=>{memo.poe(chaveLetra(),Math.min(64,Math.max(12,letraTam()+d)));poeLetra()};
@@ -463,43 +471,79 @@ function elsFolha(ls,t,ts){const tx=cifraDe().texto.split('\n'),r=[];let s=null,
     const e=linhaEl(x,t);if(tx.slice(ant+1,x.i).some(l=>!l.trim()))e.classList.add('vao');ant=x.i;
     // o nome da parte já está em cima: o título da folha sai
     if(x.tipo==='parte'&&nomes.some(n=>baseDe(n)===baseDe(parteDoTitulo(x.texto))))e.hidden=true;
-    if(onde){e.tabIndex=0;e.setAttribute('role','button');e.onclick=()=>respondeOnde(x.i);e.onkeydown=v=>{if(v.key==='Enter'){v.preventDefault();respondeOnde(x.i)}}}
+    if(x.tipo==='verso')e.dataset.i=x.i;if(rec?.passo===2&&x.tipo==='verso')e.onclick=()=>marcaNaLinha(x.i);
     s.append(e)}return r}
-function montaCifra(){if(!cifraOn)return;const c=cifraDe(),tem=!!c.texto.trim(),ls=tem?m.cifraLinhas||[]:[];if(onde&&(onde.id!==id||!tem||!temPartes()))onde=null;
-  const capo=capoDe(),t=contaTom(c.tom,m?.tom,!m?.tom_incerto,m?.semis||0,capo,c.capo),ts=tem?trechosDe():[],pn=$('#painelCifra'),d=$('#cifraTexto');pn.classList.toggle('vazia',!tem);pn.classList.toggle('perguntando',!!onde);$('aside').classList.toggle('soCifra',!!onde);$('#cifraOnde').hidden=!onde;
+function montaCifra(){if(!cifraOn)return;const c=cifraDe(),tem=!!c.texto.trim(),ls=tem?m.cifraLinhas||[]:[];if(rec&&(rec.id!==id||!tem||rasc))rec=null;
+  const capo=capoDe(),t=contaTom(c.tom,m?.tom,!m?.tom_incerto,m?.semis||0,capo,c.capo),ts=tem?trechosDe():[],pn=$('#painelCifra'),d=$('#cifraTexto');pn.classList.toggle('vazia',!tem);pn.classList.toggle('perguntando',!!rec);pn.classList.toggle('marcando',rec?.passo===2);$('aside').classList.toggle('soCifra',!!rec);$('#cifraMarca').hidden=!rec;
   $('#cifraTom').textContent=t.soa?'Tom '+t.soa:'Tom ?';$('#capoN').textContent=capo?'Capo '+capo:'Sem capo';$('#capoMenos').disabled=!capo;$('#capoMais').disabled=capo>=11;$('#cifraForma').textContent=[capo&&t.forma?'toque em '+t.forma:'',t.difere?m.tom_incerto?`o app achou ${m.tom}, confira`:c.tom===t.forma?'':`escrita em ${c.tom}`:''].filter(Boolean).join(' · ');
   casaJa=casaPartes(nomesTocados(),ts).map(k=>k<0?-1:ts[k].linha);
-  const k=JSON.stringify(tem?[id,c.texto,t.n,t.k,ts,!!onde]:[id,!!m,cifrasInfo?.quando]);if(k!==cifFoi){cifFoi=k;const alto=d.scrollTop;secJa=null;linhaSeg=-1;d.replaceChildren(...(tem?elsFolha(ls,t,ts):[conviteCifra()]));d.scrollTop=cifId===id?alto:0;if(cifId!==id)maoAte=0;cifId=id}
-  d.style.fontSize=letraTam()+'px';if(onde)pintaOnde();
-  const ps=tem&&temPartes()?perguntas():[],n=faltam(ps,casaPartes(nomesTocados(),ts)).length,s=$('#cifraSem'),[txt,f]=!temPartes()?['Marque as partes da música, e a cifra segue sozinha',marcarPartes]:['Fazer a cifra seguir a música',()=>comecaOnde()];
-  s.hidden=!tem||!!onde||!!rasc||temPartes()&&n*2<=ps.length;s.textContent=txt;s.onclick=f;acompanha(est.pos,true)}
+  const k=JSON.stringify(tem?[id,c.texto,t.n,t.k,ts,rec?.passo]:[id,!!m,cifrasInfo?.quando]);if(k!==cifFoi){cifFoi=k;const alto=d.scrollTop;secJa=null;linhaEra='';topoN=-9;d.replaceChildren(...(tem?elsFolha(ls,t,ts):[conviteCifra()]));d.scrollTop=cifId===id?alto:0;if(cifId!==id)maoAte=0;cifId=id}
+  d.style.fontSize=letraTam()+'px';const pm=rec&&id+'|'+rec.passo;if(pm!==marcaFoi){marcaFoi=pm;if(rec)pintaMarca()}
+  const s=$('#cifraSem');s.hidden=!tem||!!rec||!!rasc||!!marcasDe().length;s.textContent='Fazer a cifra seguir a música';s.onclick=comecaMarca;acompanha(est.pos,true)}let marcaFoi=null;
 
-// ---------- cifra: seguir a música. O app pergunta onde começa cada parte, e a pessoa toca na linha
-const marcarPartes=()=>{if(est.tocando)return aviso('Pare a música para marcar as partes');if(cheiaOn())amplia(false);painel(null);$('#editar').click()};
-function comecaOnde(){if(rasc||!m||!cifraDe().texto)return;if(!temPartes())return caixa('Faltam as partes da música',d=>d.append(novo('p',{textContent:'O app precisa saber onde ficam o Verso, o Refrão e a Ponte no áudio. É uma vez só.'}),novo('div',{className:'botoes'},novo('button',{className:'ciano',textContent:'Marcar as partes',onclick:()=>{$('#dlg').close();marcarPartes()}}))),'Agora não');
-  const ps=perguntas(),f=faltaDizer();if(!ps.length)return aviso('Esta música não tem parte cantada marcada');onde={id,q:f.length?ps.indexOf(ps.find(p=>chaveOnde(p)===chaveOnde(f[0]))):0,pulou:[],todas:!f.length};maoAte=0;mostraCifra();montaCifra()}
-const chaveOnde=p=>p.nome+'|'+p.vez,fechaOnde=()=>{onde=null;montaCifra()};
-function pintaOnde(){const ps=perguntas(),p=ps[onde.q]||ps[onde.q=0],f=new Set(faltaDizer().map(chaveOnde)),rot=x=>x.vez?x.nome+' 2ª vez':x.nome;$('#ondeNome').replaceChildren(nomeParte(p.nome),p.vez?' na 2ª vez':'');$('#ondeSem').textContent=p.vez?'É igual à 1ª':'Não tem letra';
-  $('#ondePartes').replaceChildren(...ps.map((x,k)=>{const b=novo('button',{textContent:(f.has(chaveOnde(x))?'':'✓ ')+rot(x),onclick:()=>{onde.q=k;pintaOnde()}});b.style.setProperty('--c',corDe(x.nome));b.setAttribute('aria-pressed',k===onde.q);return b}));$('#ondePartes').children[onde.q]?.scrollIntoView({block:'nearest',inline:'nearest'})}
-async function respondeOnde(linha){if(!onde||salvandoOnde)return;const q=id,ps=perguntas(),p=ps[onde.q],ts=respondeParte(trechosDe(),nomesTocados(),ps,p,linha);if(linha==null)onde.pulou.push(chaveOnde(p));else onde.pulou=onde.pulou.filter(x=>x!==chaveOnde(p));
-  salvandoOnde=true;const r=await tenta(()=>gravaCifra(q,{...cifraDe(),trechos:ts,veloc:m.veloc||1}));salvandoOnde=false;if(!r){cifPedida='';return}if(!onde||id!==q)return;
-  const f=faltaDizer().map(chaveOnde).filter(x=>!onde.pulou.includes(x)),vem=ps.map((x,k)=>f.includes(chaveOnde(x))?k:-1).filter(k=>k>=0);
-  if(vem.length)onde.q=vem.find(k=>k>onde.q)??vem[0];else if(!onde.todas){onde=null;aviso('Pronto! A cifra segue a música sozinha.',5000)}else onde.q=Math.min(ps.length-1,onde.q+1);montaCifra()}
-$('#ondeSem').onclick=()=>respondeOnde(null);$('#ondeSai').onclick=fechaOnde;
+// ---------- cifra: marcar. A música toca do começo e a pessoa aperta a seta a cada linha; no culto, o app repete sozinho
+const mostraCifra=()=>{if(CEL)painel('cifra');else if(!cifraOn)abreBaixo('cifra')};
+const linhasLC=()=>(m?.cifraLinhas||[]).filter(x=>x.tipo==='verso'&&!/^\s*parte \d+ de \d+\s*$/i.test(x.texto||'')),canta=n=>!/^(intro|inst|final|nada)$/.test(tipoDe(n)?.[2]||'nada');
+// em que parte e em que ponto da gravação a música está
+function tocaEm(pos){const o=ordem();let q=pos;for(let k=0;k<o.length;k++){const b=blocos()[o[k]],l=b.fim-b.ini;if(q<l||k===o.length-1)return{k,i:o[k],b,p:Math.min(b.fim-1,b.ini+Math.max(0,q))};q-=l}return{k:0,i:0,b:{ini:0,fim:dur(),nome:''},p:pos}}
+function comecaMarca(){if(rasc||!m||!cifraDe().texto)return;if(est.tocando)return aviso('Pare a música para marcar a cifra');if(!linhasLC().length)return aviso('Essa cifra não tem nenhuma linha de letra ou acorde');rec={id,passo:1};mostraCifra();montaCifra()}
+function pintaMarca(){const um=rec.passo===1,bt=(t,f,c='')=>novo('button',{className:c,textContent:t,onclick:f}),d=$('#cifraMarca');
+  if(um){const ps=ordem().map((i,k)=>({i,k,nome:blocos()[i].nome})).filter((x,q,l)=>temPartes()&&l.findIndex(y=>y.i===x.i)===q),sug=ps.find(x=>canta(x.nome)),ja=marcasDe().length;
+    return d.replaceChildren(novo('p',{role:'status'},ja&&ps.length?'Marcar de novo a partir de onde?':'Onde a música começa a cantar?',novo('small',{textContent:ps.length?`Toque na parte aqui${CEL?'':' ou lá em cima, na faixa'}. ${ja?'O que vem antes dela fica como está.':'A música vai tocar do começo.'}`:'A música vai tocar do começo. Aperte a seta quando a primeira linha começar.'})),bt('Cancelar',paraMarca),
+      novo('div',{className:'comecos'},...ps.map(x=>{const b=bt(x.nome,()=>tocaMarca(x.k),x===sug?'sug':'');b.style.setProperty('--c',corDe(x.nome));return b}),bt(ps.length?'Eu aperto na hora':'Tocar e marcar',()=>tocaMarca(null),ps.length?'':'ciano')))}
+  d.replaceChildren(novo('p',{role:'status'},'Cante junto. Quando a linha acabar, aperte a seta.',novo('small',{textContent:'Errou? Volte 3 segundos e aperte de novo, ou toque na linha certa.'})),CEL?'':bt('Cancelar',paraMarca),novo('div',{className:'marcaBts'},CEL?bt('Cancelar',paraMarca):'',bt('← Voltar',voltaMarca),bt('Pausar',()=>faz(est.tocando?'pausa':'toca'),'pausa'),bt('Próxima linha →',proximaLinha,'ciano proxima'),bt('Pronto',terminaMarca,'preto')))}
+async function tocaMarca(k){if(rec?.passo!==1||est.tocando)return;let q=null,k0=0,n0=0,de=0;if(k!=null)q=blocos()[ordem()[k]].ini;
+  // já marcada: recomeça uns segundos antes da parte escolhida, e o que vem antes não muda
+  if(k!=null&&marcasDe().length&&ordem().slice(0,k).some(i=>canta(blocos()[i].nome))){const b=blocos()[ordem()[k]],l=linhaNoPonto(marcasDe(),b,b.ini,b.ini)?.linha;k0=k;n0=Math.max(0,linhasLC().findIndex(x=>x.i===l));de=Math.max(0,ordem().slice(0,k).reduce((s,i)=>s+blocos()[i].fim-blocos()[i].ini,0)-SR*4)}
+  rec={id,passo:2,comeca:q,k0,n0,novas:[],cur:-1,ap:{},ate:{},k:-1,ja:-1,auto:null,ult:0,tocou:false,cheia:cheiaOn(),espera:performance.now()+600};amplia(true);maoAte=0;montaCifra();if(est.repetir)await faz('repetir',0);await faz('vai',de);faz('toca')}
+function paraMarca(){const r=rec;rec=null;if(r?.passo===2){if(est.tocando)faz('para');if(!r.cheia)amplia(false)}montaCifra()}
+// trecho da folha onde está escrita a parte que toca em `k`. Para a frente, só sem passar por cima de outra parte que falta cantar
+function casaDe(k){const de=casaJa[k];if(de==null||de<0)return null;const cs=linhasLC(),da=cs[Math.max(rec.cur,...rec.novas.map(x=>cs.findIndex(l=>l.i===x.linha)))+1]?.i??Infinity,nome=baseDe(blocos()[ordem()[k]]?.nome||'');if(trechosDe().some(t=>t.linha>=da&&t.linha<de&&t.parte&&canta(t.parte)&&baseDe(t.parte)!==nome))return null;const ls=trechosDe().map(t=>t.linha).filter(l=>l>de);return[de,ls.length?Math.min(...ls):Infinity]}
+function destino(k){const ls=linhasLC(),nome=blocos()[ordem()[k]]?.nome||'';return paraOnde(nome,canta(nome),ls.map(x=>x.i),ls.map(x=>semAcento(x.texto).trim()),rec.cur,casaDe(k),rec.ap)}
+function poeMarca(n,ini,k){const l=linhasLC()[n];if(!l)return;rec.novas=rec.novas.filter(x=>x.ini!==ini);rec.novas.push({ini:Math.round(ini),linha:l.i});rec.cur=n;const nome=blocos()[ordem()[k]]?.nome||'';if(canta(nome)){const g=rec.ap[nome];if(!g)rec.ap[nome]={a:n,f:n,k};else if(g.k===k)g.f=Math.max(g.f,n)}}
+// a cada quadro da tela: entrou em outra parte? a música acabou?
+function andaMarca(pos){const r=rec;if(r?.passo!==2||performance.now()<r.espera)return;const b=$('#cifraMarca .pausa');if(b){const t=est.tocando?'Pausar':'Tocar';if(b.textContent!==t)b.textContent=t}
+  if(!est.tocando){if(r.tocou&&r.ult>its0()-SR*2)terminaMarca();return}const t=tocaEm(pos);r.tocou=true;r.ult=pos;
+  if(t.k<r.k0)return;r.ate[t.i]=Math.max(r.ate[t.i]??0,t.p);if(!r.novas.length&&r.comeca!=null&&t.p>=r.comeca){poeMarca(r.n0,r.comeca,t.k);r.auto=r.comeca}
+  if(t.k!==r.k){r.k=t.k;if(r.ja!==t.k&&t.p-t.b.ini<SR*2){const d=destino(t.k);if(d!=null){poeMarca(d,t.b.ini,t.k);r.auto=t.b.ini}}}}
+function proximaLinha(){const r=rec;if(r?.passo!==2||performance.now()<r.espera)return;if(!est.tocando)return aviso('A música está parada. Aperte Tocar para continuar.');const t=tocaEm(posJa()),prox=t.b.fim-t.p<ANTES&&blocos()[ordem()[t.k+1]];
+  // o app já pôs a primeira linha quando a parte entrou: este aperto só acerta a hora dela
+  if(r.auto!=null&&t.p>=r.auto&&t.p-r.auto<ANTES&&r.novas.length){r.novas.at(-1).ini=Math.round(t.p);r.auto=null;return}r.auto=null;
+  if(prox){const d=destino(t.k+1);if(d!=null){r.ja=t.k+1;poeMarca(d,t.p,t.k+1);return acompanha(est.pos,true)}}
+  if(t.k<r.k0&&!prox)return;if(r.cur<0)return poeMarca(r.n0,t.p,Math.max(t.k,r.k0)),acompanha(est.pos,true);if(r.cur+1>=linhasLC().length)return aviso('A folha acabou. Se a música continua, toque na linha certa. Se não, aperte Pronto.',5000);
+  poeMarca(r.cur+1,t.p,prox&&canta(prox.nome)&&prox.nome!==t.b.nome?t.k+1:t.k);acompanha(est.pos,true)}
+function marcaNaLinha(linha){const r=rec,n=linhasLC().findIndex(x=>x.i===linha);if(r?.passo!==2||n<0||performance.now()<r.espera)return;if(!est.tocando)return aviso('A música está parada. Aperte Tocar para continuar.');const t=tocaEm(posJa());r.auto=null;poeMarca(n,t.p,t.k);acompanha(est.pos,true)}
+// volta 3 segundos antes do último aperto: o que veio depois se marca de novo
+function voltaMarca(){const r=rec;if(r?.passo!==2||performance.now()<r.espera)return;const pos=posJa(),t=tocaEm(pos),u=r.novas.at(-1),para=Math.max(0,r.k0?ordem().slice(0,r.k0).reduce((s,i)=>s+blocos()[i].fim-blocos()[i].ini,0)-SR*4:0,pos-(u?Math.max(0,t.p-u.ini):0)-SR*3),v=tocaEm(para);
+  r.novas=r.novas.filter(x=>x.ini<v.p);r.cur=r.novas.length?linhasLC().findIndex(x=>x.i===r.novas.at(-1).linha):-1;for(const n in r.ap)if(r.ap[n].k>v.k)delete r.ap[n];else if(r.ap[n].k===v.k)r.ap[n].f=Math.max(r.ap[n].a,Math.min(r.ap[n].f,r.cur));
+  ordem().forEach((i,k)=>{if(k>v.k)delete r.ate[i]});if(v.k>=r.k0)r.ate[v.i]=v.p;r.k=v.k;r.ja=-1;r.auto=null;r.ult=para;r.espera=performance.now()+500;faz('vai',Math.round(para));acompanha(para,true)}
+let guardando=false;async function terminaMarca(){const r=rec;if(r?.passo!==2||guardando)return;if(!r.novas.length)return paraMarca();guardando=true;if(est.tocando)await faz('para');const c=cifraDe(),q=r.id,ls=linhasLC(),{marcas,copias}=completaMarcas(r.novas,marcasDe(),blocos(),r.ate);
+  // onde cada parte começou a ser cantada também fica: é o nome que aparece na folha
+  const ts=trechosDe().filter(t=>t.parte);for(const n in r.ap)if(!ts.some(t=>baseDe(t.parte)===baseDe(n))&&!ts.some(t=>t.linha===ls[r.ap[n].a].i))ts.push({linha:ls[r.ap[n].a].i,parte:n});
+  const ok=await tenta(()=>gravaCifra(q,{...c,marcas,apertada:true,trechos:ts.map(({linha,parte})=>({linha,parte})).sort((a,b)=>a.linha-b.linha),veloc:m.veloc||1}));guardando=false;if(!ok){cifPedida='';r.tocou=false;return}
+  if(rec===r){rec=null;if(!r.cheia)amplia(false)}montaCifra();const falta=[...new Set(ordem().map(i=>[i,blocos()[i]]).filter(([i,b])=>canta(b.nome)&&r.ate[i]==null&&!marcas.some(x=>x.ini>=b.ini-ANTES&&x.ini<b.fim)).map(([,b])=>b.nome))];
+  aviso(falta.length?`Salvo até aqui. Falta marcar: ${falta.join(', ')}. Em Mudar, marque a partir dessa parte.`:copias?'Pronto! As partes que se repetem foram completadas. Dê o play para conferir.':'Pronto! A cifra segue a música sozinha. Dê o play para conferir.',7000)}
+// as setas valem antes de qualquer outra tecla do programa
+document.addEventListener('keydown',e=>{if(!rec||$('#dlg').open||av.open||escrevendo(e))return;const f={ArrowRight:proximaLinha,ArrowLeft:voltaMarca,Escape:rec.passo===1?paraMarca:()=>est.tocando&&faz('pausa')}[e.key];if(e.code==='Space'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&rec.passo===2)faz(est.tocando?'pausa':'toca');return}if(/^[a-z1-9]$/i.test(e.key)&&!e.ctrlKey)return e.stopImmediatePropagation();if(!f)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&(rec.passo===2||e.key==='Escape'))f()},true);
 
 // ---------- cifra: na hora de tocar
 const suave=()=>LEVE()||fraco||matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth';
-function acompanha(pos,forca=false){if(!cifraOn||!m||rasc||!cifraDe().texto)return;const nomes=nomesTocados(),k=Math.min(est.atual,nomes.length-1),j=est.fila!=null&&est.fila>=0?est.fila:est.repetir?k:k+1,txt=temPartes()&&!onde?[nomes[k],j<nomes.length?(est.fila>=0&&est.fila!=null?'Na fila: ':'Depois: ')+nomes[j]:'Depois: fim'].join('|'):'',e=$('#cifraAgora');
+let linhaEra='',topoN=-9,topoY=0,desde=0,pUlt=0;
+function acompanha(pos,forca=false){if(!cifraOn||!m||rasc||!cifraDe().texto)return;andaMarca(pos);const nomes=nomesTocados(),k=Math.min(est.atual,nomes.length-1),j=est.fila!=null&&est.fila>=0?est.fila:est.repetir?k:k+1,txt=temPartes()&&rec?.passo!==1?[nomes[k],j<nomes.length?(est.fila>=0&&est.fila!=null?'Na fila: ':'Depois: ')+nomes[j]:'Depois: fim'].join('|'):'',e=$('#cifraAgora');
   if(e.dataset.t!==txt){e.dataset.t=txt;e.hidden=!txt;const[a,b]=txt.split('|');e.replaceChildren(...(txt?[novo('small',{textContent:'Agora'}),nomeParte(a),novo('small',{textContent:b})]:[]))}
-  // parte sem letra: a tela já espera na próxima que tem
+  const t=tocaEm(pos);if(t.p<pUlt-SR/4||t.p>pUlt+SR*1.5)desde=t.p;pUlt=t.p;if(rec?.passo===1)return;
+  const marcas=marcasDe(),x=rec?(rec.cur<0?{linha:linhasLC()[rec.n0]?.i,vem:true}:{linha:linhasLC()[rec.cur]?.i}):marcas.length?linhaNoPonto(marcas,t.b,t.p,desde):null;
+  if(x)return mostraLinha(x,forca);
+  // sem marcação, a folha só vai para o começo da parte. Parte sem letra: já espera na próxima que tem
   const acha=l=>l==null||l<0?null:$('#cifraTexto').querySelector(`section[data-linha="${l}"]`),daqui=acha(casaJa[k]),alvo=daqui||(casaJa.some(l=>l>=0)?acha(casaJa[j]>=0?casaJa[j]:casaJa.slice(j).find(l=>l>=0)):null),chave=k+'|'+(alvo?.dataset.linha??'')+'|'+!!daqui;
-  if(!secJa||secJa.chave!==chave||forca&&secJa.alvo!==alvo){$('#cifraTexto').querySelectorAll('.agora').forEach(x=>{x.classList.remove('agora');x.removeAttribute('aria-current')});if(daqui){daqui.classList.add('agora');daqui.setAttribute('aria-current','true')}secJa={chave,alvo,daqui};linhaSeg=-1;if(!onde&&performance.now()>maoAte)centra(!forca);return}
-  if(daqui&&!onde)rolaSegue(pos,daqui)}
-function centra(anda=true){clearTimeout(maoT);maoAte=0;$('#cifraSegue').hidden=true;const e=secJa?.alvo;if(!e||onde)return;linhaSeg=-1;$('#cifraTexto').scrollTo({top:Math.max(0,e.offsetTop-8),behavior:anda?suave():'auto'})}
-// parte mais alta que a tela: a letra sobe aos poucos, junto com a parte
-function rolaSegue(pos,e){const d=$('#cifraTexto');if(performance.now()<maoAte||e.offsetHeight<d.clientHeight*.85)return;const vs=e.querySelectorAll('.v'),b=blocoJa(),n=Math.min(vs.length-1,Math.floor((pontoJa(pos)-b.ini)/Math.max(1,b.fim-b.ini)*vs.length));if(n===linhaSeg||n<0)return;linhaSeg=n;d.scrollTo({top:Math.max(e.offsetTop-8,vs[n].offsetTop-d.clientHeight*.3),behavior:suave()})}
+  if(!secJa||secJa.chave!==chave||forca&&secJa.alvo!==alvo){tiraAgora();if(daqui){daqui.classList.add('agora');daqui.setAttribute('aria-current','true')}secJa={chave,alvo};if(performance.now()>maoAte)centra(!forca)}}
+const tiraAgora=()=>$('#cifraTexto').querySelectorAll('.agora,.vem').forEach(x=>{x.classList.remove('agora','vem');x.removeAttribute('aria-current')});
+// a linha de agora em destaque. A folha fica parada e só sobe depois de três linhas, ou quando a próxima não cabe
+function mostraLinha({linha,vem},forca){const chave=linha+'|'+!!vem;if(!forca&&chave===linhaEra&&secJa)return;const d=$('#cifraTexto'),vs=[...d.querySelectorAll('.v.verso')],n=vs.findIndex(e=>+e.dataset.i===linha);if(n<0)return;linhaEra=chave;tiraAgora();const e=vs[n],sec=e.parentElement;e.classList.add(vem?'vem':'agora');e.setAttribute('aria-current','true');
+  const topo=Math.max(0,(sec.querySelector('.v.verso')===e?sec:e).offsetTop-8),fim=(vs[n+1]||e),baixo=fim.offsetTop+fim.offsetHeight;secJa={chave,alvo:e,topo,n};if(performance.now()<maoAte)return;if(n<topoN||n>=topoN+3||baixo>topoY+d.clientHeight)centra(!forca)}
+function centra(anda=true){clearTimeout(maoT);maoAte=0;$('#cifraSegue').hidden=true;const e=secJa?.alvo;if(!e||rec?.passo===1)return;topoN=secJa.n??-9;topoY=secJa.topo??Math.max(0,e.offsetTop-8);$('#cifraTexto').scrollTo({top:topoY,behavior:anda?suave():'auto'})}
 // rolou com a mão: espera um pouco antes de voltar a seguir
-function mao(){if(!secJa?.alvo||onde)return;maoAte=performance.now()+10000;$('#cifraSegue').hidden=!est.tocando;clearTimeout(maoT);maoT=setTimeout(()=>est.tocando?centra():$('#cifraSegue').hidden=true,10000)}
+function mao(){if(!secJa?.alvo||rec?.passo===1)return;maoAte=performance.now()+10000;$('#cifraSegue').hidden=!est.tocando;clearTimeout(maoT);maoT=setTimeout(()=>est.tocando?centra():$('#cifraSegue').hidden=true,10000)}
 {const d=$('#cifraTexto');d.addEventListener('wheel',mao,{passive:true});d.addEventListener('touchmove',mao,{passive:true});d.addEventListener('pointerdown',e=>{if(e.target===d&&e.offsetX>=d.clientWidth)mao()});d.addEventListener('keydown',e=>{if(/^(Arrow(Up|Down)|Page|Home|End)/.test(e.key))mao()})}
 $('#cifraSegue').onclick=()=>centra();$('#letraMenos').onclick=()=>mudaLetra(-2);$('#letraMais').onclick=()=>mudaLetra(2);$('#cifraMuda').onclick=()=>m&&!rasc&&mudaCifra();
 const mudaCapo=d=>{if(!m)return;const v=Math.min(11,Math.max(0,capoDe()+d));memo.poe('capo:'+id,v===cifraDe().capo?null:v);montaCifra()};$('#capoMenos').onclick=()=>mudaCapo(-1);$('#capoMais').onclick=()=>mudaCapo(1);
@@ -507,15 +551,15 @@ const mudaCapo=d=>{if(!m)return;const v=Math.min(11,Math.max(0,capoDe()+d));memo
 function amplia(v){document.body.classList.toggle('cifraCheia',v);const b=$('#cifraAmpla');b.setAttribute('aria-pressed',v);b.title=v?'Voltar ao tamanho normal':'Cifra na tela inteira';b.setAttribute('aria-label',b.title);b.lastChild.textContent=v?'Fechar':'Ampliar';if(CEL)try{v?screen.orientation?.unlock?.():document.fullscreenElement&&screen.orientation?.lock?.('landscape')?.catch?.(()=>{})}catch{}poeLetra()}$('#cifraAmpla').onclick=()=>amplia(!cheiaOn());
 // outra tela salvou a cifra desta música
 let cifPedida='';async function confereCifra(){if(!m||est.id!==id||est.cifraV==null||est.cifraV===cifraDe().versao||cifPedida===id+'|'+est.cifraV)return;const q=id;cifPedida=q+'|'+est.cifraV;try{const r=await invoke('cifra',{id:q});if(id===q){poeCifra(r);montaCifra()}}catch(e){console.error(e);setTimeout(()=>cifPedida='',3000)}}
-async function gravaCifra(q,c){const r=await invoke('cifra_salva',{id:q,texto:c.texto,tom:c.tom,capo:c.capo,marcas:c.marcas,trechos:c.trechos,veloc:c.veloc,versao:c.versao});if(id===q&&m){poeCifra(r)}return r}
+async function gravaCifra(q,c){const r=await invoke('cifra_salva',{id:q,texto:c.texto,tom:c.tom,capo:c.capo,marcas:c.marcas,apertada:!!c.apertada,trechos:c.trechos,veloc:c.veloc,versao:c.versao});if(id===q&&m){poeCifra(r)}return r}
 const poeCifra=r=>Object.assign(m,{cifra:r.cifra,cifraLinhas:r.cifraLinhas,cifraDesfaz:!!r.cifraDesfaz});
-// cifra nova na música aberta: mostra e, se faltar, já pergunta onde começa cada parte
-const cifraPronta=()=>{mostraCifra();if(temPartes()&&faltaDizer().length)comecaOnde();else montaCifra()};
+// cifra nova na música aberta: mostra e, se ninguém marcou, já oferece marcar
+const cifraPronta=()=>{mostraCifra();if(!marcasDe().length&&!est.tocando)comecaMarca();else montaCifra()};
 
 // ---------- cifra: pôr e mudar
 // tudo o que se faz com a cifra que já está na música
 function mudaCifra(){const q=id,vai=f=>()=>{$('#dlg').close();f()},op=(t,s,f)=>novo('button',{onclick:vai(f)},novo('b',{textContent:t}),novo('small',{textContent:s}));
-  caixa('Cifra',d=>d.append(novo('div',{className:'opcoes'},op('Acertar as partes','Diga onde começa o Verso, o Refrão, a Ponte',comecaOnde),op('Corrigir o texto','Letra, acordes, tom e capotraste',editaCifra),op('Trocar a cifra','Escolher outra na pasta de louvor',()=>procuraCifra(res(q))),op('Juntar outra cifra','Para medley: entra depois desta',()=>procuraCifra(res(q),true)),...(m.cifraDesfaz?[op('Voltar a cifra de antes','Desfaz a última troca',()=>voltaCifra(q))]:[]))),'Fechar')}
+  caixa('Cifra',d=>d.append(novo('div',{className:'opcoes'},op('Marcar a cifra na música','A música toca e você aperta a seta a cada linha',comecaMarca),op('Corrigir o texto','Letra, acordes, tom e capotraste',editaCifra),op('Trocar a cifra','Escolher outra na pasta de louvor',()=>procuraCifra(res(q))),op('Juntar outra cifra','Para medley: entra depois desta',()=>procuraCifra(res(q),true)),...(m.cifraDesfaz?[op('Voltar a cifra de antes','Desfaz a última troca',()=>voltaCifra(q))]:[]))),'Fechar')}
 const conviteCifra=()=>{const b=(t,g,c='')=>novo('button',{className:c,textContent:t,onclick:g});if(m&&cifrasInfo)return achaCifra(res(id)||{id,nome:m.nome});
   return novo('div',{className:'convite'},novo('p',{textContent:!m?'Abra uma música para ver a cifra.':'Escolha a pasta de louvor em PDF uma vez. Depois, o app acha a cifra de cada música.'}),...(m?[b('Escolher a pasta de louvor',pegaPasta,'ciano'),b('Colar uma cifra',editaCifra)]:[]))};
 // a busca já vem feita com o nome da música. Um toque no resultado põe a cifra
@@ -529,17 +573,17 @@ const procuraCifra=(f,junta=false)=>{if(!cifrasInfo)return pegaPasta();caixa(jun
 // texto da cifra: colado ou de um arquivo deste aparelho
 let rascTexto=null;
 async function leTexto(f){if(f.size>65536)throw 'Esse arquivo é grande demais para uma cifra';const b=await f.arrayBuffer();try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return new TextDecoder('windows-1252').decode(b)}}
-async function voltaCifra(q){let v;try{const c=(await invoke('cifra',{id:q})).cifra;v=await invoke('cifra_desfaz',{id:q,versao:c.versao})}catch(e){return aviso(e?.message||String(e),7000)}onde=null;if(rascTexto?.id===q)rascTexto=null;if(id===q&&m)poeCifra(v);montaCifra();aviso('A cifra de antes voltou')}
+async function voltaCifra(q){let v;try{const c=(await invoke('cifra',{id:q})).cifra;v=await invoke('cifra_desfaz',{id:q,versao:c.versao})}catch(e){return aviso(e?.message||String(e),7000)}rec=null;if(rascTexto?.id===q)rascTexto=null;if(id===q&&m)poeCifra(v);montaCifra();aviso('A cifra de antes voltou')}
 // tira a cifra que acabou de entrar numa música que não tinha nenhuma
-async function tiraCifra(q){const r=await tenta(async()=>{const c=(await invoke('cifra',{id:q})).cifra;return gravaCifra(q,{texto:'',tom:'',capo:0,marcas:[],trechos:[],veloc:1,versao:c.versao})});if(r){onde=null;montaCifra();aviso('A cifra saiu da música')}}
+async function tiraCifra(q){const r=await tenta(async()=>{const c=(await invoke('cifra',{id:q})).cifra;return gravaCifra(q,{texto:'',tom:'',capo:0,marcas:[],trechos:[],veloc:1,versao:c.versao})});if(r){rec=null;montaCifra();aviso('A cifra saiu da música')}}
 function editaCifra(){if(rasc||!m)return;const q=id,veloc=m.veloc||1,tomM=m.tom||'';let c=cifraDe();const v=rascTexto?.id===q?rascTexto:c,t=novo('textarea',{value:v.texto,spellcheck:false,placeholder:'Cole a cifra aqui, com os acordes em cima da letra'}),s=novo('select'),n=novo('select'),erro=novo('p',{className:'erro'}),arq=novo('input',{type:'file',accept:'.txt,.cho,.chordpro,.crd,.pro,text/plain',hidden:true});
   t.setAttribute('aria-label','Cifra');erro.setAttribute('role','alert');s.append(novo('option',{value:'',textContent:'Achar sozinho'}),...[...MAIOR,...MENOR].map(x=>novo('option',{value:x,textContent:x})));const x=nota(v.tom);s.value=x==null?'':nomeTom(x,eMenor(v.tom));n.append(...Array.from({length:12},(_,i)=>novo('option',{value:i,textContent:i?`Casa ${i}`:'Sem capo'})));n.value=v.capo;
   // o que foi escrito fica guardado até salvar, mesmo que a janela feche
   const guarda=()=>rascTexto={id:q,versao:c.versao,texto:t.value,tom:s.value,capo:+n.value};if(v!==c&&v.versao!==c.versao)erro.textContent='A cifra mudou depois que você escreveu isto. Salvar fica com o seu texto.';t.oninput=s.onchange=n.onchange=guarda;
   arq.onchange=async()=>{const f=arq.files[0];if(!f)return;try{t.value=await leTexto(f);erro.textContent='';guarda()}catch(e){erro.textContent=typeof e==='string'?e:'Não consegui abrir esse arquivo'}arq.value=''};
   const poe=async()=>{erro.textContent='';const texto=limpaTexto(t.value),mudou=texto!==c.texto;if(!texto&&!c.texto)return true;if(new Blob([texto]).size>65536){erro.textContent='O texto é grande demais para uma cifra';return false}
-    const bs=[...$('#dlg').querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{let tom=s.value,capo=+n.value,trechos=texto?c.trechos||[]:[];if(texto&&(!tom||mudou&&trechos.length)){const r=await invoke('cifra_encaixa',{id:q,texto});if(!tom){tom=r.tom||tomM;if(!capo&&mudou)capo=r.capo||0}if(mudou)trechos=levaTrechos(c.texto,texto,trechos,r.linhas).trechos}
-      await gravaCifra(q,{texto,tom,capo,marcas:mudou?[]:c.marcas,trechos:trechos.map(({linha,parte})=>({linha,parte})),veloc,versao:c.versao});memo.poe('capo:'+q,null);rascTexto=null;aviso(texto?'Cifra salva':'Cifra apagada');if(id===q)setTimeout(texto&&mudou?cifraPronta:montaCifra);return true}
+    const bs=[...$('#dlg').querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{let tom=s.value,capo=+n.value,trechos=texto?c.trechos||[]:[],marcas=c.marcas||[];if(mudou){const o=mesmasLinhas(c.texto.split('\n'),texto.split('\n'));marcas=marcas.map(x=>({...x,linha:o[x.linha]??-1})).filter(x=>x.linha>=0)}if(texto&&(!tom||mudou&&trechos.length)){const r=await invoke('cifra_encaixa',{id:q,texto});if(!tom){tom=r.tom||tomM;if(!capo&&mudou)capo=r.capo||0}if(mudou)trechos=levaTrechos(c.texto,texto,trechos,r.linhas).trechos}
+      await gravaCifra(q,{texto,tom,capo,marcas,apertada:c.apertada,trechos:trechos.map(({linha,parte})=>({linha,parte})),veloc,versao:c.versao});memo.poe('capo:'+q,null);rascTexto=null;aviso(texto?'Cifra salva':'Cifra apagada');if(id===q)setTimeout(texto&&mudou?cifraPronta:montaCifra);return true}
     catch(e){erro.textContent=e?.message||String(e);if(/Outra pessoa mudou/.test(e))try{const r=await invoke('cifra',{id:q});c={...cifraDe(),...r.cifra};erro.textContent='Outra pessoa mudou a cifra. O seu texto continua aqui: salvar de novo fica com o seu.'}catch{}return false}finally{bs.forEach(b=>b.disabled=false)}};
   caixa(c.texto?'Corrigir a cifra':'Colar uma cifra',d=>{$('#dlg').className='larga';$('#dlg h2').append(novo('span',{className:'botoesTopo'},novo('button',{textContent:'Cancelar',onclick:()=>{rascTexto=null;$('#dlg').close()}})));d.append(t,erro,novo('div',{className:'campos'},novo('label',{},'Tom dos acordes',s),novo('label',{},'Capo',n),novo('button',{textContent:'Abrir arquivo',onclick:()=>arq.click()})),arq)},'Salvar',poe);if(!CEL)t.focus()}
 
@@ -566,7 +610,7 @@ function quadroCifra(d,f,fecha){let l=[],x=null,c=null,vez=0,certo=null;const er
   area.textContent='Procurando na pasta...';(async()=>{try{[l,c]=await Promise.all([invoke('cifras_procura',{id:f.id}),invoke('cifra',{id:f.id}).then(r=>r.cifra)]);x=l[0]||null;x?mostra():outras()}catch(e){area.textContent='';erro.textContent=e?.message||String(e)}})()}
 async function usaPagina(f,x,c,junta,fecha,certo){const q={id:f.id,pagina:x.pagina,versao:c?.versao||0,...certo},troca=!!c?.texto;if(troca)q.trocar=true;
   if(junta&&troca){const p=await invoke('cifras_pagina',{pagina:x.pagina}),dif=(p.capo||0)-(c.capo||0);let t=limpaTexto(p.texto);if(dif){const r=await invoke('cifra_encaixa',{id:f.id,texto:t});t=escreveCifra(r.linhas,t,dif,mod12((relativo(p.tom)??0)-(c.capo||0)))}q.texto=`${c.texto}\n\n[${p.titulo.replace(/[[\]]/g,'')}]\n${t}`;q.trechos=[...(f.id===id&&m?trechosDe():c.trechos||[]),{linha:c.texto.split('\n').length+1,parte:''}]}
-  const r=await invoke('cifras_usa',q);const b=res(f.id);if(b)b.cifraSugere='feita';memo.poe('capo:'+f.id,null);if(rascTexto?.id===f.id)rascTexto=null;const aberta=f.id===id&&!!m;onde=null;if(aberta)poeCifra(r);fecha();montaCifra();
+  const r=await invoke('cifras_usa',q);const b=res(f.id);if(b)b.cifraSugere='feita';memo.poe('capo:'+f.id,null);if(rascTexto?.id===f.id)rascTexto=null;const aberta=f.id===id&&!!m;rec=null;if(aberta)poeCifra(r);fecha();montaCifra();
   avisoAcao(junta&&troca?'Cifra juntada':troca?'Cifra trocada':'Cifra na música: '+x.titulo,'Desfazer',()=>troca?voltaCifra(f.id):tiraCifra(f.id));if(aberta)setTimeout(cifraPronta)}
 
 // ---------- avisos: diálogo próprio, um por vez, nunca por cima da música nem de quem está mexendo
@@ -584,7 +628,7 @@ let pediu=false,anotou=0;
 function parado(){if(est.parado!==undefined)return est.parado??Infinity;const t=memo.le('tocouEm');return t!=null&&t<=est.ms?est.ms-t:Infinity}
 const anotaToque=a=>{if(est.parado===undefined&&(est.tocando&&Math.abs(est.ms-anotou)>5000||a.tocando&&!est.tocando))memo.poe('tocouEm',anotou=est.ms)};
 // entre uma música e outra ninguém é interrompido: as perguntas esperam 10 minutos de silêncio
-function qualAviso(){const a=est.atualizacao,f=a?.fase;if($('#dlg').open||rasc||est.tocando)return'';if(f==='instalando')return'andando';if(importando||indo||onde)return'';const livre=parado()>=600000,l=[f==='erro'&&'erro:'+a.texto,f==='disponivel'&&(livre||pediu)&&'nova:'+a.versao,livre&&est.cifraPede&&'cifra:'+est.cifraPede.id];return l.find(x=>x&&!calados.has(x))||''}
+function qualAviso(){const a=est.atualizacao,f=a?.fase;if($('#dlg').open||rasc||est.tocando)return'';if(f==='instalando')return'andando';if(importando||indo||rec)return'';const livre=parado()>=600000,l=[f==='erro'&&'erro:'+a.texto,f==='disponivel'&&(livre||pediu)&&'nova:'+a.versao,livre&&est.cifraPede&&'cifra:'+est.cifraPede.id];return l.find(x=>x&&!calados.has(x))||''}
 // baixando, ou com o aviso fechado: uma linha pequena que não segura nenhum toque
 function linhaAtualiza(){const a=est.atualizacao,e=$('#baixando'),t=/baixando|instalando/.test(a?.fase)&&janela!=='andando'?'Atualização: '+(a.texto||a.fase):'';if(e.textContent!==t){e.textContent=t;e.hidden=!t}}
 function avisos(){const a=est.atualizacao;for(const x of calados)if(x==='andando'?!/baixando|instalando/.test(a?.fase):x.startsWith('cifra:')?!est.cifraPede:!a)calados.delete(x);let q=qualAviso();if(calados.has(q))q='';if(janela&&janela!==q)fechaAviso();linhaAtualiza();if(q==='andando'&&janela===q){av.querySelector('p').textContent=a.texto||'Baixando...';return}if(!q||janela||q!=='andando'&&performance.now()-mexeu<1500)return;
@@ -615,7 +659,7 @@ $('#teclas').append(...TONS.map((t,i)=>{const b=novo('button',{textContent:t,onc
 function poePacotes(p){pacotes=p;const k='Do pacote';delete VOZES[k];if(p.extras.length)VOZES[k]=p.extras;nomeiaFalas();if(!VOZES[grupo])grupo=Object.keys(VOZES)[0];montaGrupos();botoesGuia();montaAvisos()}
 const montaAvisos=()=>$('#painelVoz').replaceChildren(...Object.values(VOZES).flat().map(([t,v])=>novo('button',{textContent:t,onclick:()=>tenta(()=>invoke('avisa',{voz:v}))})));montaAvisos();
 const escrevendo=e=>!!e.target.closest?.('textarea,select,[contenteditable],input:not([type=checkbox])');
-document.onkeydown=e=>{if(escrevendo(e)||av.open)return;if(e.key==='Escape'&&onde&&!$('#dlg').open)return fechaOnde();if(e.key==='Escape'&&cheiaOn()&&!$('#dlg').open)return amplia(false);if(rasc&&!$('#dlg').open&&e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();return desfaz()}if($('#dlg').open||e.ctrlKey||e.altKey||e.repeat||!m)return;if(e.code==='Space'){e.preventDefault();$('#play').click()}else if(e.key==='c')$('#click').click();else if(rasc){if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();if(modo==='faixas')return;if(modo!=='ordem')apagaPego();else if(sel!=null)$('[data-ed=tira]').click()}else if(e.key==='Escape')solta();else if(comp()&&modo!=='ordem'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();vaiBarra(barraSel()+(e.key==='ArrowLeft'?-1:1))}}else if(/^[1-9]$/.test(e.key)&&ordem()[e.key-1]!=null)vaiParte(e.key-1);else if(e.key==='r')$('#rep').click();else if(e.key==='f')$('#fade').click()};
+document.onkeydown=e=>{if(escrevendo(e)||av.open)return;if(e.key==='Escape'&&cheiaOn()&&!$('#dlg').open)return amplia(false);if(rasc&&!$('#dlg').open&&e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();return desfaz()}if($('#dlg').open||e.ctrlKey||e.altKey||e.repeat||!m)return;if(e.code==='Space'){e.preventDefault();$('#play').click()}else if(e.key==='c')$('#click').click();else if(rasc){if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();if(modo==='faixas')return;if(modo!=='ordem')apagaPego();else if(sel!=null)$('[data-ed=tira]').click()}else if(e.key==='Escape')solta();else if(comp()&&modo!=='ordem'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();vaiBarra(barraSel()+(e.key==='ArrowLeft'?-1:1))}}else if(/^[1-9]$/.test(e.key)&&ordem()[e.key-1]!=null)vaiParte(e.key-1);else if(e.key==='r')$('#rep').click();else if(e.key==='f')$('#fade').click()};
 document.onkeyup=e=>{if(e.code==='Space'&&!escrevendo(e)&&!$('#dlg').open&&!av.open)e.preventDefault()}; // espaço não aperta também o botão com foco
 document.oncontextmenu=e=>{if(!escrevendo(e)&&!e.target.closest?.('.escolhe'))e.preventDefault()};
 
@@ -660,8 +704,8 @@ const mestre=(x,envia=true)=>{const e=$('#master');aj.mestre=x;e.style.setProper
 // tudo de novo: ao abrir e quando outra tela mudou alguma coisa
 async function atualiza(primeira=false){const i=await invoke('inicio');if(!PC&&versao&&i.versao!==versao){guardaTudo();return location.reload()}rev=i.rev;versao=i.versao;cifrasInfo=i.cifras||null;iniciaJunto=i.iniciaJunto??null;abreZip=!!i.abreZip;bib=i.biblioteca;holy=i.holy;poePacotes(i.pacotes);Object.assign(aj,i.ajustes||{});aj.fala??=aj.guia===false?2:0;aj.contar=+aj.contar||0;ajGuarda();reps=i.repertorios;for(const l of reps.listas)l.ids=l.ids.filter(res);if(!PC){const x=memo.le('aberto');if(x){const k=reps.listas.findIndex(l=>l.nome===x.nome);if(k>=0)reps.atual=k;deTodas=!!x.todas}}if(!reps.listas[reps.atual])reps.atual=0;m=i.musica;id=m?.id??null;escuro(aj.escuro);fraco=!!i.fraco;leve();separado();quieto=!primeira||!PC;try{mestre(aj.mestre,!quieto);montaMixer(i.solos)}finally{quieto=false}cabeca();lista();desenha()}
 // a página recarrega na versão nova: o que não foi salvo atravessa. Se a cifra mudou nesse meio tempo, o editor resolve pela versão
-function guardaTudo(){try{sessionStorage.setItem('antes',JSON.stringify({id,onde,rascTexto,cifra:cifraOn,cheia:cheiaOn(),editor:$('#dlg').open&&!!rascTexto}))}catch{}}
-function recuperaTudo(){let v=null;try{v=JSON.parse(sessionStorage.getItem('antes'));sessionStorage.removeItem('antes')}catch{}if(!v)return;rascTexto=v.rascTexto;if(!m||id!==v.id)return;onde=v.onde;if(v.cifra||onde)mostraCifra();if(v.cheia)amplia(true);montaCifra();if(v.editor)editaCifra()}
+function guardaTudo(){try{sessionStorage.setItem('antes',JSON.stringify({id,rascTexto,cifra:cifraOn,cheia:cheiaOn(),editor:$('#dlg').open&&!!rascTexto}))}catch{}}
+function recuperaTudo(){let v=null;try{v=JSON.parse(sessionStorage.getItem('antes'));sessionStorage.removeItem('antes')}catch{}if(!v)return;rascTexto=v.rascTexto;if(!m||id!==v.id)return;if(v.cifra)mostraCifra();if(v.cheia)amplia(true);montaCifra();if(v.editor)editaCifra()}
 let rodando=false;async function comeca(){await atualiza(true);ver=culto().length?'pasta':'raiz';lista();if(!m)painel('rep');recuperaTudo();if(!rodando){rodando=true;new ResizeObserver(desenha).observe($('#onda'));quadro();if(!PC)anima()}}
 // no navegador, se o computador ainda não respondeu, tenta de novo
 async function comecaWeb(){try{await comeca()}catch(e){aviso(e?.message||String(e),0);await new Promise(r=>setTimeout(r,2000));return comecaWeb()}if($('#aviso').textContent==='Sem contato com o computador')$('#aviso').classList.remove('on')}

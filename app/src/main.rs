@@ -865,6 +865,8 @@ struct CifraNova {
     capo: i64,
     #[serde(default)]
     marcas: Vec<cifra::Marca>,
+    #[serde(default)]
+    apertada: bool,
     /// sem valor = os que já existem, nas linhas que continuam iguais
     trechos: Option<Vec<cifra::Trecho>>,
     /// velocidade da música quando a tela marcou
@@ -895,7 +897,7 @@ fn salva_cifra(a: &App, c: CifraNova) -> R<Value> {
         marcas.iter_mut().for_each(|x| x.ini = ((x.ini as f64 * r).round() as i64).clamp(0, f.duracao));
         marcas.dedup_by_key(|x| x.ini);
         let trechos = trechos_certos(c.trechos.unwrap_or_else(|| leva_trechos(&f.cifra, &texto, &certas)), &certas);
-        f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, marcas, trechos, versao: f.cifra.versao + 1 };
+        f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
         if !f.cifra.texto.trim().is_empty() && f.cifra_sugere.as_deref() == Some("pendente") {
             f.cifra_sugere = Some("feita".into()); // a pessoa pôs a dela: não há mais o que perguntar
         }
@@ -1049,7 +1051,7 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
             vec![]
         };
         let trechos = u.trechos.unwrap_or_else(|| if junta { leva_trechos(&f.cifra, &texto, &certas) } else { vec![] });
-        let nova = cifra::Cifra { texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
+        let nova = cifra::Cifra { texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), apertada: junta && f.cifra.apertada, marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
         let antes = std::mem::replace(&mut f.cifra, nova);
         f.cifra_antes = tinha.then_some(antes);
         f.cifra_sugere = Some("feita".into());
@@ -2171,6 +2173,7 @@ mod teste {
         // fechada
         let r = salva(json!({"versao": 0})).unwrap();
         assert_eq!(r["cifra"]["marcas"], json!([{"ini": 100, "linha": 2}, {"ini": 200, "linha": 3}]));
+        assert_eq!(r["cifra"]["apertada"], json!(false)); // marca sem ninguém ter apertado é palpite antigo
         assert_eq!((&r["cifra"]["tom"], &r["cifra"]["versao"], r["cifraLinhas"].as_array().unwrap().len()), (&json!("Gb"), &json!(1), 3));
         assert_eq!(web(&a, "cifra", json!({"id": id})).unwrap(), r);
         assert_eq!(web(&a, "estado", json!({})).unwrap()["cifraV"], Value::Null);
@@ -2195,6 +2198,8 @@ mod teste {
         for x in [json!({"capo": 12}), json!({"tom": "xis"}), json!({"texto": "a".repeat(cifra::MAIOR + 1)}), json!({"marcas": [{"ini": 1, "linha": -1}]})] {
             assert!(salva(x).is_err());
         }
+        assert_eq!(salva(json!({"apertada": true})).unwrap()["cifra"]["apertada"], json!(true));
+        assert_eq!(salva(json!({"apertada": true, "marcas": []})).unwrap()["cifra"]["apertada"], json!(false));
         let e = web(&a, "cifra_encaixa", json!({"id": id, "texto": "[Refrão]\nG\nSanto"})).unwrap();
         assert_eq!((&e["como"], &e["marcas"], &e["sobrou"], &e["tom"]), (&json!("partes"), &json!([{"ini": 0, "linha": 2}]), &json!(0), &json!("G")));
     }

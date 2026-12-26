@@ -26,6 +26,9 @@ pub struct Cifra {
     /// tom em que os acordes estão escritos
     pub tom: String,
     pub capo: u8,
+    /// as marcas foram apertadas por uma pessoa com a música tocando; sem isso, são palpite de versão antiga
+    #[serde(default)]
+    pub apertada: bool,
     pub marcas: Vec<Marca>,
     /// que pedaço do texto é de cada parte da música; cada um vai até o próximo
     pub trechos: Vec<Trecho>,
