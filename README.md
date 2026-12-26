@@ -28,7 +28,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto. Mudou o tom, mudam os acordes. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
-| 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. No Linux, instala e volta sozinho, sem senha |
+| 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. Um toque em **Atualizar**, até pelo celular, e ele fecha, instala e abre de novo sozinho |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
 ## Instalar no Windows
@@ -37,7 +37,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 2. Clique em **Instalar**. Ele baixa a versão mais nova daqui, confere os arquivos e instala o WebView2 da Microsoft se faltar.
 3. Abra pelo menu Iniciar ou pela área de trabalho.
 
-Não pede senha de administrador. Para atualizar, abra o instalador de novo. Para remover apenas o aplicativo, use **Configurações > Aplicativos** ou baixe e abra o **[Desinstalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Desinstalar-Multitrack.exe)**: suas músicas em `Documentos\Multitrack` ficam intactas.
+Não pede senha de administrador. Quando sair uma versão nova, o programa avisa: toque em **Atualizar** e ele fecha, atualiza e abre de novo. Se a versão nova não abrir direito, ele volta sozinho para a de antes. Quem está na 1.0.5 ou antes abre o instalador mais uma vez. Para remover apenas o aplicativo, use **Configurações > Aplicativos** ou baixe e abra o **[Desinstalar-Multitrack.exe](https://github.com/8localhost8/multitrack-windows/releases/latest/download/Desinstalar-Multitrack.exe)**: suas músicas em `Documentos\Multitrack` ficam intactas.
 
 > [!NOTE]
 > O programa ainda não tem assinatura digital, então o Windows pode avisar. Em "Mais informações" aparece "Executar assim mesmo". Os códigos de conferência estão em `SHA256SUMS.txt`, em cada versão.
@@ -50,7 +50,7 @@ Para Xubuntu, Ubuntu e parecidos, 22.04 ou mais novo, de 64 bits.
 2. Dê dois cliques em **Instalar Multitrack** e digite a senha do Linux. Ele baixa a versão mais nova daqui e confere o arquivo.
 3. Abra pelo menu, em **Multimídia**.
 
-Quando sair uma versão nova, o programa avisa: toque em **Sim** e ele atualiza e abre de novo, sem pedir senha. O painel some por alguns minutos e volta sozinho. Se a versão nova não abrir direito, ele volta sozinho para a de antes. Quem está na 0.9.0 ou antes faz a primeira vez pelo **Atualizar Multitrack**, no mesmo menu, com o programa fechado.
+Quando sair uma versão nova, o programa avisa: toque em **Atualizar** e ele atualiza e abre de novo, sem pedir senha. O painel some por alguns minutos e volta sozinho. Se a versão nova não abrir direito, ele volta sozinho para a de antes. Quem está na 0.9.0 ou antes faz a primeira vez pelo **Atualizar Multitrack**, no mesmo menu, com o programa fechado.
 
 O Multitrack passa a abrir junto com o Linux. Para desligar, use **Ajustes**. Para remover só o aplicativo: `sudo apt remove multitrack`.
 

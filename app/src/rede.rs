@@ -361,6 +361,13 @@ mod teste {
         r.liga(a, 7373..7473).unwrap();
         let p = *r.porta.lock().unwrap();
         let casa = format!("127.0.0.1:{p}");
+        #[cfg(windows)]
+        {
+            // quem confere a atualização não pode ficar esperando o painel desligar
+            let ini = std::time::Instant::now();
+            assert!(crate::troca::responde(p, env!("CARGO_PKG_VERSION")) && ini.elapsed() < Duration::from_secs(3));
+            assert!(!crate::troca::responde(1, "1.0.0"));
+        }
         let (h, eu) = (("Host", casa.as_str()), ("X-Eu", "abc"));
         let t = pede(p, "GET /", &[h], "");
         assert!(t.starts_with("HTTP/1.1 200") && t.contains("<html") && !t.to_lowercase().contains("access-control"), "{t}");

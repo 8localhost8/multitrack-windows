@@ -11,9 +11,14 @@ use std::time::Duration;
 
 const VERSAO: &str = env!("CARGO_PKG_VERSION");
 const DE: &str = "https://github.com/8localhost8/multitrack-windows/releases/latest/download/";
+#[cfg(not(windows))]
 const AJUDANTE: &str = "/usr/lib/multitrack/atualiza";
 /// a versão que não abriu direito e foi desfeita
+#[cfg(not(windows))]
 const FALHOU: &str = "/var/lib/multitrack/falhou";
+/// a mesma coisa no Windows, na pasta das músicas
+#[cfg(windows)]
+pub const FALHOU_AQUI: &str = "versao-que-falhou.txt";
 /// o laço em /usr/bin/multitrack abre de novo quando o programa sai com este código
 pub const REABRE: i32 = 75;
 
@@ -53,17 +58,21 @@ fn poe(a: &App, fase: &'static str, texto: &str) {
     (g.fase, g.texto) = (fase, texto.into());
 }
 
+/// Um arquivo da versão publicada. No teste vem da pasta de `MULTITRACK_ATUALIZACAO`, nunca da internet.
+pub fn pega(nome: &str, max: usize, segundos: u32) -> R<Vec<u8>> {
+    if crate::rede::de_teste() {
+        let p = PathBuf::from(std::env::var_os("MULTITRACK_ATUALIZACAO").ok_or("sem internet no teste")?);
+        return std::fs::read(if nome == "Multitrack-Linux.txt" { p } else { p.with_file_name(nome) }).map_err(|e| e.to_string());
+    }
+    crate::analise::baixa(&format!("{DE}{nome}"), max, segundos)
+}
 fn a_mais_nova() -> R<String> {
-    let b = if crate::rede::de_teste() {
-        std::fs::read(std::env::var_os("MULTITRACK_ATUALIZACAO").ok_or("sem internet no teste")?).map_err(|e| e.to_string())?
-    } else {
-        crate::analise::baixa(&format!("{DE}Multitrack-Linux.txt"), 1000, 30)?
-    };
+    let b = pega("Multitrack-Linux.txt", 1000, 30)?;
     let t = String::from_utf8_lossy(&b);
     let v = t.split_whitespace().next().filter(|v| partes(v).is_some()).ok_or("Resposta estranha do GitHub")?;
     // há versões só para Linux: no Windows só avisa se o instalador dele também saiu
     if cfg!(windows) && !crate::rede::de_teste() && maior(v, VERSAO) {
-        crate::analise::baixa(&format!("{DE}SHA256SUMS.txt"), 10_000, 30).map_err(|_| "Ainda não saiu para o Windows")?;
+        pega("SHA256SUMS.txt", 10_000, 30).map_err(|_| "Ainda não saiu para o Windows")?;
     }
     Ok(v.into())
 }
@@ -86,7 +95,11 @@ pub fn procura(a: &App) -> R<Value> {
 }
 /// Uma vez por abertura, em segundo plano. Sem internet, insiste calada: o Wi-Fi pode subir depois.
 pub fn vigia(a: Arc<App>) {
-    let f = std::fs::read_to_string(FALHOU).unwrap_or_default().trim().to_string();
+    #[cfg(windows)]
+    let f = a.arq(FALHOU_AQUI);
+    #[cfg(not(windows))]
+    let f = FALHOU;
+    let f = std::fs::read_to_string(f).unwrap_or_default().trim().to_string();
     if maior(&f, VERSAO) {
         a.atualizacao.lock().unwrap().falhou = f.clone();
         if a.le("inicio.json")["falhou"] != f.as_str() {
@@ -121,9 +134,6 @@ pub fn atualiza(a: &Arc<App>, sim: bool, eu: &str) -> R<()> {
         }
         return Ok(());
     }
-    if cfg!(windows) {
-        return Err("No Windows, baixe o instalador novo e abra ele no computador".into());
-    }
     if a.painel.tocando.load(SeqCst) {
         return Err("Pare a música antes de atualizar".into());
     }
@@ -138,6 +148,13 @@ pub fn atualiza(a: &Arc<App>, sim: bool, eu: &str) -> R<()> {
     }
     a.avisa_telas("");
     let a = a.clone();
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        let _vez = vez;
+        let cod = troca_no_windows(&a).err().unwrap_or(0);
+        acabou(&a, Some(cod));
+    });
+    #[cfg(not(windows))]
     // o pkexec recusa se o programa que o chamou já fechou: espera até o fim, sem prazo
     std::thread::spawn(move || {
         let _vez = vez;
@@ -151,17 +168,36 @@ pub fn atualiza(a: &Arc<App>, sim: bool, eu: &str) -> R<()> {
     });
     Ok(())
 }
+/// Primeiro tranca o play, depois olha: assim ninguém começa no meio.
+fn tranca(a: &App) -> bool {
+    a.instalando.store(true, SeqCst);
+    std::thread::sleep(Duration::from_millis(if cfg!(test) { 0 } else { 300 }));
+    let pode = !a.painel.tocando.load(SeqCst) && !a.ocupada("");
+    if !pode {
+        a.instalando.store(false, SeqCst);
+    }
+    pode
+}
+#[cfg(windows)]
+fn troca_no_windows(a: &App) -> Result<(), i32> {
+    crate::troca::prepara()?;
+    if !tranca(a) {
+        return Err(17);
+    }
+    poe(a, "instalando", "");
+    a.avisa_telas("");
+    std::thread::sleep(Duration::from_millis(1500)); // dá tempo de o aviso chegar nas telas
+    let v = a.atualizacao.lock().unwrap().versao.clone();
+    crate::troca::entrega(a, &v)
+}
 /// Acompanha as fases do ajudante. No "pronto" tudo já foi baixado: só deixa instalar se ninguém estiver usando.
+#[cfg_attr(windows, allow(dead_code))]
 fn conversa(a: &App, sai: impl BufRead, entra: impl Write) {
     let mut entra = Some(entra);
     for l in sai.lines().map_while(Result::ok) {
         match l.trim() {
             "pronto" => {
-                // primeiro tranca o play, depois olha: assim ninguém começa no meio
-                a.instalando.store(true, SeqCst);
-                std::thread::sleep(Duration::from_millis(if cfg!(test) { 0 } else { 300 }));
-                let pode = !a.painel.tocando.load(SeqCst) && !a.ocupada("");
-                if !pode || entra.as_mut().is_none_or(|e| e.write_all(b"pode\n").and_then(|_| e.flush()).is_err()) {
+                if !tranca(a) || entra.as_mut().is_none_or(|e| e.write_all(b"pode\n").and_then(|_| e.flush()).is_err()) {
                     a.instalando.store(false, SeqCst);
                     entra = None; // o ajudante desiste ao ver a entrada fechar
                 }
@@ -176,7 +212,7 @@ fn conversa(a: &App, sai: impl BufRead, entra: impl Write) {
 }
 fn acabou(a: &App, cod: Option<i32>) {
     if cod == Some(0) {
-        return sai(a);
+        return sai(a, false);
     }
     a.instalando.store(false, SeqCst);
     let m = match cod {
@@ -189,6 +225,7 @@ fn acabou(a: &App, cod: Option<i32>) {
         Some(17) => "Começaram a usar o programa e a atualização esperou. Tente de novo com a música parada.",
         Some(18) => "Não consegui guardar a versão atual para poder voltar, então não atualizei. Tente de novo.",
         Some(19) => "Essa versão já foi tentada e não abriu direito. Espere a próxima.",
+        Some(20) => "Não consigo gravar na pasta do programa. Atualize pelo instalador.",
         Some(126 | 127) => "O Linux não deu permissão para atualizar. Atualize no próprio computador.",
         _ => "Não consegui atualizar. A versão de antes continua funcionando.",
     };
@@ -208,7 +245,7 @@ pub fn reinicia(a: &App, eu: &str) -> R<()> {
     if cfg!(target_os = "linux") && std::env::var_os("MULTITRACK_LACO").is_none() {
         return Err("Aberto assim, o programa não consegue voltar sozinho. Feche e abra no computador.".into());
     }
-    sai(a);
+    sai(a, true);
     Ok(())
 }
 /// Um defeito com uma trava na mão deixa o painel morto com o programa vivo, e aí ninguém o abre de novo.
@@ -217,7 +254,7 @@ pub fn cuida(a: Arc<App>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if tem_que_voltar(&a) {
-            return sai(&a);
+            return sai(&a, true);
         }
     });
 }
@@ -228,14 +265,15 @@ fn tem_que_voltar(a: &App) -> bool {
         || a.lugares.is_poisoned() || a.ctl.musica.is_poisoned() || a.holy.cfg.is_poisoned() || a.holy.letra.is_poisoned() || a.holy.aberta.is_poisoned() || a.holy.titulo.is_poisoned();
     doente && !a.painel.tocando.load(SeqCst) && !a.instalando.load(SeqCst)
 }
-fn sai(a: &App) {
+/// `volta`: no Windows, este mesmo programa se reabre. Numa atualização quem abre é o ajudante.
+fn sai(a: &App, volta: bool) {
     // depois de um defeito a trava pode ter ficado marcada: sair tem que funcionar assim mesmo
     let id = a.aberta.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|x| x.0.id.clone());
     let _ = crate::biblioteca::grava(&a.arq("volta.json"), json!({"id": id}).to_string().as_bytes());
     let Some(j) = a.janela.get().cloned() else { return };
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(400)); // a resposta ainda precisa chegar na tela
-        if cfg!(windows) {
+        if cfg!(windows) && volta {
             return j.request_restart();
         }
         j.exit(REABRE);
@@ -382,7 +420,7 @@ mod teste {
         assert!(!tem_que_voltar(&a), "nunca no meio da música");
         a.painel.tocando.store(false, SeqCst);
         assert!(tem_que_voltar(&a));
-        sai(&a);
+        sai(&a, true);
         assert_eq!(a.le("volta.json")["id"], "Uma");
     }
 }

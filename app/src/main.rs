@@ -14,6 +14,8 @@ mod pasta;
 mod projeto;
 mod rede;
 mod sistema;
+#[cfg(windows)]
+mod troca;
 mod som;
 mod tom;
 mod vozes;
@@ -1692,6 +1694,8 @@ async fn api_lenta(app: AppHandle, c: String, v: Value) -> R<Value> {
 
 fn main() {
     folha::se_pediram();
+    #[cfg(windows)]
+    troca::se_pediram();
     // sem placa de vídeo boa, a janela do Linux gastava mais de um núcleo inteiro e faltava processador para o som:
     // assim ela redesenha só o que mudou
     #[cfg(target_os = "linux")]
@@ -1732,6 +1736,8 @@ fn main() {
             aplica(&a, &a.le("ajustes.json"));
             sistema::primeira_vez(&a);
             sistema::vigia(a.clone());
+            #[cfg(windows)]
+            troca::avisa(a.clone());
             sistema::cuida(a.clone());
             app.manage(a.clone());
             std::thread::spawn(move || {
@@ -1823,7 +1829,7 @@ mod teste {
         }
         a.painel.tocando.store(true, Relaxed);
         for c in PARADO.into_iter().chain(["reinicia", "atualiza"]) {
-            assert!(web(&a, c, json!({"sim": true})).is_err_and(|e| e.contains("Pare a música") || cfg!(windows)), "{c}");
+            assert!(web(&a, c, json!({"sim": true})).is_err_and(|e| e.contains("Pare a música")), "{c}");
         }
         assert_eq!(nova_pasta(&a, &mut &b"%PDF-"[..], "x").unwrap_err(), TOCANDO);
     }
