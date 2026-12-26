@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "instalador"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "sha2",
  "tauri-winres",

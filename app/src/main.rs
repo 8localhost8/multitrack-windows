@@ -869,6 +869,8 @@ struct CifraNova {
     marcas: Vec<cifra::Marca>,
     #[serde(default)]
     apertada: bool,
+    #[serde(default)]
+    dividida: bool,
     /// sem valor = os que já existem, nas linhas que continuam iguais
     trechos: Option<Vec<cifra::Trecho>>,
     /// velocidade da música quando a tela marcou
@@ -899,7 +901,7 @@ fn salva_cifra(a: &App, c: CifraNova) -> R<Value> {
         marcas.iter_mut().for_each(|x| x.ini = ((x.ini as f64 * r).round() as i64).clamp(0, f.duracao));
         marcas.dedup_by_key(|x| x.ini);
         let trechos = trechos_certos(c.trechos.unwrap_or_else(|| leva_trechos(&f.cifra, &texto, &certas)), &certas);
-        f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
+        f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), dividida: c.dividida && !trechos.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
         if !f.cifra.texto.trim().is_empty() && f.cifra_sugere.as_deref() == Some("pendente") {
             f.cifra_sugere = Some("feita".into()); // a pessoa pôs a dela: não há mais o que perguntar
         }
@@ -1053,7 +1055,7 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
             vec![]
         };
         let trechos = u.trechos.unwrap_or_else(|| if junta { leva_trechos(&f.cifra, &texto, &certas) } else { vec![] });
-        let nova = cifra::Cifra { texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), apertada: junta && f.cifra.apertada, marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
+        let nova = cifra::Cifra { texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), apertada: junta && f.cifra.apertada, dividida: junta && f.cifra.dividida, marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
         let antes = std::mem::replace(&mut f.cifra, nova);
         f.cifra_antes = tinha.then_some(antes);
         f.cifra_sugere = Some("feita".into());
@@ -2284,6 +2286,7 @@ mod teste {
             assert!(salva(x).is_err());
         }
         assert_eq!(salva(json!({"apertada": true})).unwrap()["cifra"]["apertada"], json!(true));
+        assert_eq!(salva(json!({"dividida": true, "trechos": []})).unwrap()["cifra"]["dividida"], json!(false));
         assert_eq!(salva(json!({"apertada": true, "marcas": []})).unwrap()["cifra"]["apertada"], json!(false));
         let e = web(&a, "cifra_encaixa", json!({"id": id, "texto": "[Refrão]\nG\nSanto"})).unwrap();
         assert_eq!((&e["como"], &e["marcas"], &e["sobrou"], &e["tom"]), (&json!("partes"), &json!([{"ini": 0, "linha": 2}]), &json!(0), &json!("G")));

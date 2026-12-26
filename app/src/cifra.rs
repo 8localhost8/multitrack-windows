@@ -29,6 +29,9 @@ pub struct Cifra {
     /// as marcas foram apertadas por uma pessoa com a música tocando; sem isso, são palpite de versão antiga
     #[serde(default)]
     pub apertada: bool,
+    /// foi a pessoa que disse que parte é cada trecho
+    #[serde(default)]
+    pub dividida: bool,
     pub marcas: Vec<Marca>,
     /// que pedaço do texto é de cada parte da música; cada um vai até o próximo
     pub trechos: Vec<Trecho>,
