@@ -103,6 +103,8 @@ pub struct Musica {
     pub vozes: Arc<Vec<Vec<f32>>>,
     /// a multitrack já traz a guia dela: a voz do app só entra quando a música salta
     pub tem_guia: bool,
+    /// a pessoa escolheu a guia do app nesta música: ela fala o nome de todas as partes
+    pub guia_app: bool,
 }
 
 impl Musica {
@@ -595,6 +597,9 @@ impl Motor {
 
     /// O app fala o nome da parte? `pedido` = alguém tocou nela; `contigua` = é a que viria de qualquer jeito.
     fn diz_nome(&self, m: &Musica, pedido: bool, contigua: bool) -> bool {
+        if m.guia_app {
+            return true;
+        }
         let salto = !contigua || (pedido && !m.tem_guia);
         match self.painel.fala.load(Relaxed) {
             0 => salto,

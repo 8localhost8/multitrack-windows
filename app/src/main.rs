@@ -380,6 +380,9 @@ struct Mudanca {
     /// faixas movidas ou cortadas; sem valor = ficam como estão
     #[serde(default)]
     cortes: Vec<CorteDe>,
+    /// sem valor = fica como está
+    #[serde(default, rename = "guiaApp")]
+    guia_app: Option<bool>,
 }
 #[derive(serde::Deserialize)]
 struct CorteDe {
@@ -402,6 +405,7 @@ fn muda(a: &App, m: Mudanca, salvar: bool) -> R<Value> {
     let mut n = f.clone();
     (n.bpm, n.tempos, n.den, n.inicio, n.partes, n.ordem) = (m.bpm, m.tempos.clamp(1, 12), if m.den == 8 { 8 } else { 4 }, m.inicio, m.partes, m.ordem);
     (n.guias, n.letra) = (m.guias, m.letra);
+    n.guia_app = m.guia_app.unwrap_or(n.guia_app);
     n.guias.sort_by_key(|g| g.ini);
     n.letra.marcas.sort_by_key(|g| g.ini);
     n.partes.sort_by_key(|p| p.ini);
@@ -652,7 +656,7 @@ fn poe_canais(a: &App, f: &Ficha) {
     for (i, x) in f.faixas.iter().enumerate().take(GUIA) {
         poe(i, x.vol, x.ganho, x.mudo, x.lado);
     }
-    match f.faixas.iter().find(|x| x.guia == Some(true)) {
+    match f.faixas.iter().find(|x| x.guia == Some(true) && !f.guia_app) {
         Some(x) => poe(GUIA, x.vol, x.ganho, x.mudo, x.lado),
         None => poe(GUIA, n("guiaVol", 0.8), n("guiaGanho", 0.0), aj["guiaMudo"] == true, n("guiaLado", 0.0)),
     }

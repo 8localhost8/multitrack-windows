@@ -507,6 +507,32 @@ fn voz_do_app_so_no_salto() {
 }
 
 #[test]
+fn guia_do_app_fala_todas_as_partes() {
+    // a multitrack traz guia, mas a pessoa ligou a do app nesta música
+    let (mut f, a) = ficha();
+    f.guia_app = true;
+    let m = f.monta(a, &vozes().1, justas(&f));
+    assert!(m.guia_app && !m.tem_guia);
+    // nem "Só quando a música salta" nem "Nunca" calam a que foi escolhida
+    for fala in [0, 2] {
+        let mut b = banco();
+        b.m.painel.fala.store(fala, Relaxed);
+        b.m.painel.contar.store(1, Relaxed);
+        let (mut f, a) = ficha();
+        f.guia_app = true;
+        b.manda(Cmd::Carrega(Arc::new(f.monta(a, &vozes().1, justas(&f))), false));
+        b.manda(Cmd::Toca);
+        b.anda(0.1);
+        assert_eq!(b.m.diario.len(), 4, "a contagem é do app");
+        let t0 = b.m.seg_t;
+        b.m.diario.clear();
+        b.anda(11.0);
+        assert_eq!(b.m.k, 1);
+        assert_eq!(b.falas(t0)[0].0, "verso");
+    }
+}
+
+#[test]
 fn contagem_nao_fala_por_cima_da_guia_da_faixa() {
     for (guia, falas) in [(true, 0), (false, 4)] {
         let mut b = banco_saltos(guia);

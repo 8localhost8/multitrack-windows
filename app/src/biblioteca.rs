@@ -172,6 +172,9 @@ pub struct Ficha {
     /// a pasta de cifras tem uma parecida: "pendente", "recusada" ou "feita"
     #[serde(default, rename = "cifraSugere")]
     pub cifra_sugere: Option<String>,
+    /// a voz do app fala todas as partes, num volume só dela, mesmo com guia na multitrack
+    #[serde(default, rename = "guiaApp")]
+    pub guia_app: bool,
     /// o projeto muda de andamento no meio: a grade só vale no trecho principal
     #[serde(default)]
     pub varia: bool,
@@ -314,7 +317,8 @@ impl Ficha {
             inicio: self.comeco(),
             guias,
             vozes,
-            tem_guia: self.faixas.iter().any(|x| x.guia == Some(true)),
+            tem_guia: !self.guia_app && self.faixas.iter().any(|x| x.guia == Some(true)),
+            guia_app: self.guia_app,
         }
     }
 }
@@ -588,6 +592,7 @@ impl Biblioteca {
             cifra: Cifra::default(),
             cifra_antes: None,
             cifra_sugere: None,
+            guia_app: false,
             varia: false,
             inicio: 0.0,
             duracao,
@@ -707,6 +712,7 @@ impl Biblioteca {
             cifra: Cifra::default(),
             cifra_antes: None,
             cifra_sugere: None,
+            guia_app: false,
             varia: false,
             inicio: c.inicio,
             duracao,

@@ -358,6 +358,11 @@ muda() { pede muda "$(corpo --arg i "$1" --argjson b "$2" --argjson t "$tempos" 
   '{salvar: true, m: {id: $i, bpm: $b, tempos: $t, den: $d, inicio: $ini, partes: $p, guias: [], ordem: []}}')"; }
 muda "$id" "$bpm" "$partes"; vale "marca cinco partes" '[.blocos[] | select(.nome == "Refrão")] | length == 2'
 blocos="$(q -c .blocos)"
+vale "a guia do app vem desligada" '.guiaApp == false'
+pede muda "$(corpo --arg i "$id" --argjson b "$bpm" --argjson t "$tempos" --argjson d "$den" --argjson ini "$ini" --argjson p "$partes" \
+  '{salvar: true, m: {id: $i, bpm: $b, tempos: $t, den: $d, inicio: $ini, partes: $p, guias: [], ordem: [], guiaApp: true}}')"
+vale "liga a guia do app na música" '.guiaApp == true'
+muda "$id" "$bpm" "$partes"; vale "editar outra coisa não desliga a guia do app" '.guiaApp == true'
 
 encaixa; vale "com partes, encaixa pelas partes" '.como == "partes"'
 vale "marcas em ordem e dentro da música" --argjson d "$dur" '(.marcas | length > 0) and ([.marcas[].ini] | . == sort) and all(.marcas[]; .ini >= 0 and .ini < $d)'
