@@ -1323,7 +1323,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         }
         "som_teste" => som_teste(a).map(|_| Value::Null),
         "importa" if local => importa(a, le(&v, "caminhos")?),
-        "importa" => importa_da_rede(a, le(&v, "caminhos")?, v["lista"].as_str().map(str::to_string)),
+        "importa" => importa_da_rede(a, le(&v, "caminhos")?, v["lista"].as_str().filter(|l| !l.is_empty()).map(str::to_string)),
         // para entre uma música e outra
         "cancela_importa" => {
             a.cancela.store(true, Relaxed);
@@ -2156,10 +2156,14 @@ mod teste {
         // quem pediu também precisa se atualizar
         let e = web(&a, "estado", json!({"desde": rev})).unwrap();
         assert!(e["outros"] == true && e["importou"]["n"] == 1 && e["progresso"] == "", "{e}");
-        // uma segunda, cancelada antes de começar a música
-        assert_eq!(web(&a, "importa", json!({"caminhos": [p("lugar/Música 2")]})).unwrap()["n"], 2);
+        // lista vazia é "Só em Todas as músicas": entra sem mexer em repertório
+        let antes = a.repertorios();
+        assert_eq!(web(&a, "importa", json!({"caminhos": [p("lugar/Música 2")], "lista": ""})).unwrap()["n"], 2);
+        assert_eq!((&espera(&a)["ok"], a.repertorios()), (&json!(true), antes));
+        // outra, cancelada antes de começar a música
+        assert_eq!(web(&a, "importa", json!({"caminhos": [p("lugar/Música 2")]})).unwrap()["n"], 3);
         web(&a, "cancela_importa", json!({})).unwrap();
-        assert_eq!(espera(&a)["n"], 2);
+        assert_eq!(espera(&a)["n"], 3);
     }
     #[test]
     fn cifra_salva_aberta_e_fechada() {
