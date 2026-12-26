@@ -28,6 +28,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto, e diz que parte é cada uma. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 📤 **Exportar e importar configuração** | Guarda partes, guias e cifra num arquivo pequeno, sem o áudio, para não refazer tudo em outro computador. O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome. Fica no lápis da música e em **Ajustes** |
 | 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. Um toque em **Atualizar**, até pelo celular, e ele fecha, instala e abre de novo sozinho |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 

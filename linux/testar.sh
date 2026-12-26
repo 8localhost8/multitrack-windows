@@ -481,6 +481,21 @@ for st in -6 -5 -4 -3 -2 -1 0 1 2 3 4 5 6; do
 done
 espera=600; pede tom "$(corpo --arg i "$id" '{id: $i, semis: 0}')"; espera=30
 
+# ---------- configuração num arquivo
+parte "Exportar e importar a configuração"
+cru "$url/historico.js"; if deu && grep -q "v:'0.1.0'" <<<"$resp"; then bom "o histórico de versões vai até a primeira"; else ruim "o histórico de versões vai até a primeira" "$cod"; fi
+pede config_grava '{"caminho":"/tmp/x","ids":[]}'; nega "gravar arquivo no computador, só nele"
+pede config_tira "$(corpo --arg i "$id" '{ids: [$i]}')"; vale "exporta sem o áudio" '.multitrack == 1 and (.musicas | length) == 1 and (.musicas[0].cifra.texto | length) > 0'
+jq -c '.musicas[0]' <<<"$resp" >"$t/item.json"
+pede config_ve "$(corpo --slurpfile x "$t/item.json" '{item: ($x[0] | .nome = "Nome que nao existe")}')"
+vale "acha a música pelo som, com outro nome" --arg i "$id" '.sugerida == $i and ([.musicas[] | select(.id == $i)][0].nivel == "igual")'
+vale "não confunde com a outra música" --arg i "$pequena" '[.musicas[] | select(.id == $i)][0].nivel == "outra"'
+pede config_usa "$(corpo --arg i "$id" --slurpfile x "$t/item.json" '{id: $i, item: ($x[0] | .cifra.texto = "C  G\nverso do arquivo" | .cifra.marcas = [] | .cifra.trechos = []), quais: {cifra: true}}')"
+vale "importa a cifra" '.quais.cifra == true and .quais.partes == false'
+le_cifra; vale "a cifra do arquivo entrou" '.cifra.texto | contains("verso do arquivo")'
+pede config_desfaz "$(corpo --arg i "$id" '{id: $i}')"; le_cifra; vale "desfazer traz a de antes" --argjson b "$base" '.cifra.texto == $b'
+pede config_ve '{"item":{"nome":"x"}}'; nega "arquivo estragado é recusado"
+
 # ---------- velocidade: a cifra acompanha
 pede abre "$(corpo --arg i "$pequena" '{id: $i}')"; muda "$pequena" 100 '[]'
 salva "" "[{\"ini\":480000,\"linha\":$v1}]" 0 "$pequena"

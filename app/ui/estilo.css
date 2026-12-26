@@ -198,3 +198,4 @@ dialog .arq .item{flex:1;min-width:0;display:flex;align-items:center;gap:10px;ba
 .duvidaTom{border:2px solid var(--agulha);border-radius:8px;padding:8px 12px;margin:8px 0}.duvidaTom label{display:block;padding:0}.duvidaTom select{margin:4px 0 0}
 #aviso{width:max-content}
 #baixando{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:29;pointer-events:none;background:var(--texto);color:var(--fundo);font-size:12px;font-weight:600;padding:3px 12px;border-radius:8px 8px 0 0;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#baixando[hidden]{display:none}
+.mudou{margin:6px 0 10px}.mudou ul{margin:2px 0 0;padding-left:20px}.mudou li{margin:3px 0;line-height:1.4}.sobre button{margin-top:14px}#dlgok:disabled{opacity:.45}

@@ -25,10 +25,11 @@ pub struct Rede {
     pub erro: Mutex<String>,
 }
 
-const TELA: [(&str, &str, &[u8]); 4] = [
+const TELA: [(&str, &str, &[u8]); 5] = [
     ("/", "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
     ("/estilo.css", "text/css; charset=utf-8", include_bytes!("../ui/estilo.css")),
     ("/tela.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tela.js")),
+    ("/historico.js", "text/javascript; charset=utf-8", include_bytes!("../ui/historico.js")),
     ("/icone.png", "image/png", include_bytes!("../icons/icon.png")),
 ];
 

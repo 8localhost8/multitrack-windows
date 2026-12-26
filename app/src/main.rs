@@ -4,6 +4,7 @@ mod analise;
 mod biblioteca;
 mod cifra;
 mod compacto;
+mod config;
 mod escuta;
 mod explorador;
 mod fala;
@@ -944,6 +945,66 @@ fn leva_trechos(antes: &cifra::Cifra, texto: &str, certas: &std::collections::Ha
     }).collect()
 }
 
+const CONFIG_RUIM: &str = "Esse arquivo de configuração está estragado";
+const CONFIG_ANTES: &str = "config_antes.json";
+
+/// As configurações das músicas pedidas; lista vazia = de todas que têm alguma.
+fn config_tira(a: &App, ids: Vec<String>) -> R<Value> {
+    let fichas = if ids.is_empty() { a.bib.todas() } else { ids.iter().map(|i| a.bib.ficha(i)).collect::<R<Vec<_>>>()? };
+    let v: Vec<config::Item> = fichas.iter().map(config::tira).filter(|i| !i.vazio()).collect();
+    if v.is_empty() {
+        return Err(if ids.is_empty() { "Nenhuma música tem partes, guias ou cifra para exportar" } else { "Essa música ainda não tem partes, guias nem cifra para exportar" }.into());
+    }
+    Ok(json!({"multitrack": config::FORMATO, "versao": env!("CARGO_PKG_VERSION"), "musicas": v}))
+}
+/// Troca a configuração de uma música, aberta ou não. `mexe` recebe a ficha; devolve o que a tela precisa saber.
+fn config_troca(a: &App, id: &str, mexe: impl FnOnce(&mut Ficha) -> R<Value>) -> R<Value> {
+    let _um = a.vez()?;
+    let _d = a.disco.lock().unwrap();
+    let mut g = a.aberta.lock().unwrap();
+    let mut aberta = g.as_mut().filter(|x| x.0.id == id);
+    if aberta.is_some() && a.tocou_desde(&*a.play.lock().unwrap(), Instant::now()) {
+        return Err(TOCANDO.into());
+    }
+    let mut n = aberta.as_ref().map_or_else(|| a.bib.ficha(id), |x| Ok(x.0.clone()))?;
+    let cortes = |f: &Ficha| f.faixas.iter().map(|x| x.corte).collect::<Vec<_>>();
+    let antes = cortes(&n);
+    let mut r = mexe(&mut n)?;
+    if cortes(&n) != antes {
+        a.bib.desenha(&mut n)?;
+    }
+    a.bib.salva(&n)?;
+    if let Some(x) = aberta.as_mut() {
+        a.carrega(&n, x.1.clone(), false)?;
+        x.0 = n.clone();
+    }
+    drop(g);
+    a.pedidos.lock().unwrap().retain(|x| x.id != n.id || n.cifra_sugere.as_deref() == Some("pendente"));
+    r["musica"] = resumo(&n);
+    Ok(r)
+}
+fn config_usa(a: &App, id: &str, i: &config::Item, quais: config::Quais) -> R<Value> {
+    config_troca(a, id, |f| {
+        let antes = f.clone();
+        let q = config::poe(i, f, quais);
+        if q == config::Quais::default() {
+            return Err("Nada desse arquivo serve para essa gravação".into());
+        }
+        // para o Desfazer
+        grava(&a.bib.pasta(id)?.join(CONFIG_ANTES), &serde_json::to_vec(&json!({"ficha": antes, "quais": q})).map_err(|e| e.to_string())?)?;
+        Ok(json!({"quais": q}))
+    })
+}
+fn config_desfaz(a: &App, id: &str) -> R<Value> {
+    let p = a.bib.pasta(id)?.join(CONFIG_ANTES);
+    let mut v: Value = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("Não há o que desfazer")?;
+    let ruim = |_| "Não há o que desfazer".to_string();
+    let (antes, q) = (serde_json::from_value(v["ficha"].take()).map_err(ruim)?, serde_json::from_value(v["quais"].take()).map_err(ruim)?);
+    let r = config_troca(a, id, |f| config::volta(antes, f, q).map(|_| json!({})))?;
+    let _ = std::fs::remove_file(p);
+    Ok(r)
+}
+
 /// Muda só a parte da cifra na ficha, aberta ou não, sem recarregar o som nem gravar a edição de partes não salva.
 /// Grava com `aberta` solta: o disco pode demorar e as telas continuam. Quem grava a ficha espera em `disco`.
 fn grava_ficha(a: &App, id: &str, muda: impl FnOnce(&mut Ficha) -> R<()>) -> R<Ficha> {
@@ -1264,7 +1325,7 @@ fn da_rede(a: &Arc<App>) -> rede::Atende {
 }
 
 /// Só no computador: encerrar de vez deixaria o notebook escondido sem ninguém para abrir de novo.
-const SO_AQUI: [&str; 1] = ["fecha"];
+const SO_AQUI: [&str; 2] = ["fecha", "config_grava"];
 const DEFEITO: &str = "Algo deu errado no computador. Tente de novo.";
 const TOCANDO: &str = "Pare a música antes de fazer isso";
 /// Pesados demais para dividir o processador com o som.
@@ -1313,7 +1374,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -1382,6 +1443,29 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         }
         "cifra" => {
             Ok(mostra_cifra(&a.ficha_de(&le::<String>(&v, "id")?)?))
+        }
+        "config_tira" => config_tira(a, le(&v, "ids")?),
+        "config_grava" => {
+            let c = PathBuf::from(le::<String>(&v, "caminho")?);
+            let c = if c.extension().is_some_and(|x| x.eq_ignore_ascii_case("multitrack")) { c } else { PathBuf::from(format!("{}.multitrack", c.display())) };
+            let r = config_tira(a, le(&v, "ids")?)?;
+            grava(&c, &serde_json::to_vec(&r).map_err(|e| e.to_string())?).map_err(|_| "Não consegui gravar nesse lugar. Escolha outra pasta")?;
+            Ok(json!({"arquivo": c.file_name().unwrap_or_default().to_string_lossy(), "musicas": r["musicas"].as_array().map_or(0, Vec::len)}))
+        }
+        "config_ve" => {
+            let mut i: config::Item = le(&v, "item").map_err(|_| CONFIG_RUIM)?;
+            i.confere()?;
+            Ok(config::acha(&i, &a.bib.todas()))
+        }
+        "config_usa" => {
+            a.livre(eu)?;
+            let mut i: config::Item = le(&v, "item").map_err(|_| CONFIG_RUIM)?;
+            i.confere()?;
+            config_usa(a, &id_pedido, &i, le(&v, "quais")?)
+        }
+        "config_desfaz" => {
+            a.livre(eu)?;
+            config_desfaz(a, &id_pedido)
         }
         "cifra_salva" => salva_cifra(a, serde_json::from_value(v).map_err(|e| format!("Cifra inválida: {e}"))?),
         "cifras_info" => Ok(pasta_info(a)),
@@ -1861,6 +1945,79 @@ mod teste {
         panic!("a importação não acabou");
     }
 
+    #[test]
+    fn configuracao_vai_e_volta_por_arquivo() {
+        let (c, a, _m) = app("config");
+        let pasta = c.0.join("Minha Música");
+        std::fs::create_dir_all(&pasta).unwrap();
+        // volume que varia, para a onda ter desenho
+        for (k, nome) in ["Baixo.wav", "Voz.wav"].iter().enumerate() {
+            let q = 48000 * 20u32;
+            let n = q * 2;
+            let mut b = [b"RIFF".as_slice(), &(36 + n).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(), &48000u32.to_le_bytes(), &96000u32.to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &n.to_le_bytes()].concat();
+            b.extend((0..q).flat_map(|i| ((i % 100 * (20 + 40 * ((i / 48000 * (7 + k as u32)) % 5))) as i16).to_le_bytes()));
+            std::fs::write(pasta.join(nome), b).unwrap();
+        }
+        let duas: Vec<String> = (0..2).map(|_| pc(&a, "importa", json!({"caminhos": [pasta.to_string_lossy()]})).unwrap()[0]["id"].as_str().unwrap().into()).collect();
+        let (de, para) = (&duas[0], &duas[1]);
+        assert_ne!(de, para);
+        assert!(pc(&a, "config_tira", json!({"ids": [para]})).is_err() || !a.bib.ficha(para).unwrap().partes.is_empty());
+        let mut f = a.bib.ficha(de).unwrap();
+        (f.bpm, f.partes, f.guia_app) = (100.0, vec![Parte { nome: "Verso".into(), ini: 48000 }, Parte { nome: "Refrão".into(), ini: 480000 }], true);
+        f.guias = vec![Guia { voz: "cresce".into(), ini: 240000 }];
+        f.cifra = cifra::Cifra { texto: "C  G\nverso um\nF  G\nrefrao".into(), tom: "C".into(), capo: 2, apertada: true, marcas: vec![cifra::Marca { ini: 96000, linha: 1 }], ..Default::default() };
+        a.bib.salva(&f).unwrap();
+        // a de destino toca 25% mais rápida: os tempos se ajustam
+        let mut g = a.bib.ficha(para).unwrap();
+        (g.bpm, g.partes, g.nome) = (100.0, vec![], "Outro nome".into());
+        g.acelera(125.0).unwrap();
+        a.bib.salva(&g).unwrap();
+        let vazia = pc(&a, "cria", json!({"nome": "Minha Música ao vivo", "tom": "G", "bpm": 120.0, "tempos": 4, "den": 4, "compassos": 20})).unwrap()["id"].as_str().unwrap().to_string();
+
+        let item = web(&a, "config_tira", json!({"ids": [de]})).unwrap()["musicas"][0].clone();
+        let v = web(&a, "config_ve", json!({"item": item})).unwrap();
+        let nivel = |id: &str| v["musicas"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["nivel"].clone();
+        assert_eq!((nivel(de), nivel(para), nivel(&vazia)), (json!("igual"), json!("igual"), json!("outra")));
+        assert_eq!(v["sugerida"], json!(de), "o nome desempata");
+
+        let tudo = json!({"partes": true, "guias": true, "cifra": true, "letra": true});
+        for aberta in [false, true] {
+            if aberta {
+                pc(&a, "abre", json!({"id": para})).unwrap();
+            }
+            let r = web(&a, "config_usa", json!({"id": para, "item": item, "quais": tudo})).unwrap();
+            assert_eq!(r["quais"], json!({"partes": true, "guias": true, "cifra": true, "letra": false}));
+            let n = a.bib.ficha(para).unwrap();
+            assert_eq!((n.bpm, n.partes[1].ini, n.guias[0].ini, n.cifra.marcas[0].ini, n.guia_app, n.cifra.capo), (125.0, 384000, 192000, 76800, true, 2));
+            assert_eq!(n.nome, "Outro nome");
+            if aberta {
+                assert_eq!(a.aberta.lock().unwrap().as_ref().unwrap().0.partes, n.partes);
+            }
+            web(&a, "config_desfaz", json!({"id": para})).unwrap();
+            let n = a.bib.ficha(para).unwrap();
+            assert!(n.partes.is_empty() && n.guias.is_empty() && !n.guia_app && n.cifra.texto.is_empty());
+            assert!(web(&a, "config_desfaz", json!({"id": para})).is_err());
+        }
+        // noutra gravação só entra o texto da cifra
+        web(&a, "config_usa", json!({"id": vazia, "item": item, "quais": tudo})).unwrap();
+        let n = a.bib.ficha(&vazia).unwrap();
+        assert!(n.partes.is_empty() && n.cifra.marcas.is_empty() && !n.cifra.apertada && n.cifra.texto.contains("refrao"));
+        assert!(web(&a, "config_usa", json!({"id": vazia, "item": item, "quais": {"partes": true}})).is_err());
+        // arquivo mexido e gravação no computador
+        let mut ruim = item.clone();
+        ruim["bpm"] = json!(9e9);
+        assert!(web(&a, "config_ve", json!({"item": ruim})).is_err() && web(&a, "config_ve", json!({"item": {"nome": 3}})).is_err());
+        assert!(web(&a, "config_grava", json!({"caminho": "x", "ids": []})).is_err());
+        let p = c.0.join("Todas");
+        assert_eq!(pc(&a, "config_grava", json!({"caminho": p.to_string_lossy(), "ids": []})).unwrap()["arquivo"], "Todas.multitrack");
+        let v: Value = serde_json::from_slice(&std::fs::read(c.0.join("Todas.multitrack")).unwrap()).unwrap();
+        assert!(v["multitrack"] == 1 && v["musicas"].as_array().unwrap().len() >= 2);
+    }
+    #[test]
+    fn historico_tem_esta_versao() {
+        let t = include_str!("../ui/historico.js");
+        assert!(t.split("v:'").nth(1).is_some_and(|x| x.starts_with(&format!("{}'", env!("CARGO_PKG_VERSION")))), "falta a versão nova em ui/historico.js");
+    }
     #[test]
     fn rede_faz_quase_tudo() {
         let (_c, a, _m) = app("permitido");

@@ -201,7 +201,7 @@ fn palavras(s: &str) -> Vec<String> {
     sem_acento(s).split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).map(str::to_string).collect()
 }
 /// O nome da música sem o que é da gravação: `MT_`, `bpm138`, "Ao Vivo"...
-fn sem_lixo(s: &str) -> Vec<String> {
+pub fn sem_lixo(s: &str) -> Vec<String> {
     let v = palavras(s);
     let mut o = vec![];
     for (i, p) in v.iter().enumerate() {

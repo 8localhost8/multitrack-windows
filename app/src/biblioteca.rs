@@ -345,7 +345,7 @@ impl Biblioteca {
         }
         Ok(Self { raiz, ondas: Mutex::new(None) })
     }
-    fn pasta(&self, id: &str) -> R<PathBuf> {
+    pub fn pasta(&self, id: &str) -> R<PathBuf> {
         if id.is_empty() || id.contains(['/', '\\', ':']) || id.starts_with('.') {
             return Err("nome de música inválido".into());
         }
