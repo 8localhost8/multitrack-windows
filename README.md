@@ -27,7 +27,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
-| 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto. Mudou o tom, mudam os acordes. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
 | 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. Um toque em **Atualizar**, até pelo celular, e ele fecha, instala e abre de novo sozinho |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 

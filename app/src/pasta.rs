@@ -45,6 +45,15 @@ fn altura(t: &str) -> Option<(i32, bool)> {
 fn mais(t: &str, n: i32) -> String {
     altura(t).map_or(String::new(), |(k, me)| format!("{}{}", TONS[(k + n).rem_euclid(12) as usize], if me { "m" } else { "" }))
 }
+/// Semitons, de -6 a 6, para a música no tom `musica` soar como a cifra escrita em `cifra` com esse capo.
+/// Mesma nota (D e Dm) ou relativo (C e Am) não pede mudança: é a mesma altura, lida de outro jeito.
+pub fn semis_ate(musica: &str, cifra: &str, capo: u8) -> Option<i32> {
+    let ((m, mm), (c, cm)) = (altura(musica)?, altura(cifra)?);
+    let c = c + capo as i32;
+    let maior = |k: i32, me: bool| if me { k + 3 } else { k };
+    let d = if (c - m).rem_euclid(12) == 0 { 0 } else { (maior(c, cm) - maior(m, mm)).rem_euclid(12) };
+    Some(if d > 6 { d - 12 } else { d })
+}
 
 impl Pagina {
     /// (tom em que os acordes estão escritos, os acordes concordam com ele?)

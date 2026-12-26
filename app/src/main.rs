@@ -1062,6 +1062,38 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
     a.pedidos.lock().unwrap().retain(|x| x.id != n.id);
     Ok(mostra_cifra(&n))
 }
+/// Chave "Tom de acordo com a cifra": leva a música para o tom em que a cifra soa. A tela chama depois de pôr a cifra.
+/// `certo`: a pessoa confirmou o tom que o app achou. `volta`: desfaz, com os semitons de antes.
+fn tom_da_cifra(a: &App, id: &str, certo: bool, volta: Option<i32>) -> R<Value> {
+    let f = a.ficha_de(id)?;
+    if volta.is_none() && a.le("ajustes.json")["tomCifra"] != true {
+        return Ok(json!({"como": "desligada"}));
+    }
+    let conta = |f: &Ficha| pasta::semis_ate(&f.tom, &f.cifra.tom, f.cifra.capo);
+    let n = match volta {
+        Some(n) => n.clamp(-6, 6),
+        None if f.cifra.texto.trim().is_empty() || f.cifra.tom.is_empty() => return Ok(json!({"como": "sem_tom"})),
+        None => match conta(&f) {
+            None => return Ok(json!({"como": "musica_sem_tom"})),
+            // tom que ninguém conferiu: mudar em cima de um palpite errado desafinaria com a banda
+            Some(n) if f.tom_incerto && !certo => return Ok(json!({"como": "confira", "de": f.tom, "semis": n})),
+            Some(n) => n,
+        },
+    };
+    if n != f.semis || (certo && f.tom_incerto) {
+        mexe(a, id, |x| {
+            if volta.is_none() && conta(x) != Some(n) {
+                return Err("A cifra mudou enquanto isso. Tente de novo".into());
+            }
+            x.semis = n;
+            x.tom_incerto &= !certo;
+            Ok(())
+        })?;
+    }
+    let g = a.aberta.lock().unwrap();
+    let vista = g.as_ref().filter(|x| x.0.id == id).map(|x| a.vista(&x.0));
+    Ok(json!({"como": if n == f.semis { "igual" } else { "mudou" }, "semis": n, "antes": f.semis, "musica": vista}))
+}
 fn desfaz_cifra(a: &App, id: &str, versao: Option<u64>) -> R<Value> {
     let n = grava_ficha(a, id, |f| {
         mesma_versao(f, versao)?;
@@ -1232,7 +1264,7 @@ const TOCANDO: &str = "Pare a música antes de fazer isso";
 /// Pesados demais para dividir o processador com o som.
 const PARADO: [&str; 8] = ["apaga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
 /// Demoram: o resultado fica em `estado.feito` para quem perdeu a conexão no meio.
-const DEMORAM: [&str; 8] = ["soma", "pacote", "completa", "fala", "tom", "veloc", "faixa", "cifras_pasta"];
+const DEMORAM: [&str; 9] = ["soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
 
 fn anota_feito(a: &App, c: &str, id: &str, r: &R<Value>) {
     let mut g = a.feito.lock().unwrap();
@@ -1275,7 +1307,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -1370,6 +1402,10 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             let mut r = p.mostra();
             (r["texto"], r["cifraLinhas"]) = (json!(p.texto), json!(cifra::le(&p.texto).linhas));
             Ok(r)
+        }
+        "tom_cifra" => {
+            a.livre(eu)?;
+            tom_da_cifra(a, &id_pedido, v["certo"] == true, v["volta"].as_i64().map(|n| n as i32))
         }
         "cifras_usa" => usa_pagina(a, serde_json::from_value(v).map_err(|e| format!("Pedido inválido: {e}"))?),
         "cifra_desfaz" => desfaz_cifra(a, &id_pedido, v["versao"].as_u64()),
@@ -1911,6 +1947,45 @@ mod teste {
         let j = web(&a, "cifras_usa", json!({"id": id, "pagina": 3, "versao": 3, "texto": junto, "trechos": [{"linha": 0, "parte": "Verso"}, {"linha": 999, "parte": "X"}]})).unwrap();
         assert_eq!((&j["cifra"]["tom"], &j["cifra"]["capo"], j["cifra"]["trechos"].as_array().unwrap().len()), (&json!("G"), &json!(4), 0));
         assert_eq!(a.bib.ficha(&id).unwrap().cifra.texto, junto);
+    }
+    #[test]
+    fn musica_vai_para_o_tom_da_cifra() {
+        let (_c, a, _m) = app("tomcifra");
+        let (id, outra) = (cria(&a, "Teste"), cria(&a, "Outra"));
+        let poe = |id: &str, tom: &str, capo: u8| web(&a, "cifra_salva", json!({"id": id, "texto": "G\nSanto", "tom": tom, "capo": capo})).unwrap();
+        let vai = |id: &str| web(&a, "tom_cifra", json!({"id": id})).unwrap();
+        web(&a, "abre", json!({"id": id})).unwrap();
+        poe(&id, "A", 0);
+        assert_eq!(vai(&id)["como"], "desligada");
+        assert_eq!(a.bib.ficha(&id).unwrap().semis, 0);
+        web(&a, "salva_ajustes", json!({"v": {"tomCifra": true}})).unwrap();
+        // música em G
+        for (tom, capo, n) in [("A", 0, 2), ("E", 0, -3), ("Db", 0, 6), ("Em", 0, 0), ("Gm", 0, 0), ("Bm", 0, -5), ("G", 2, 2), ("D", 5, 0)] {
+            poe(&id, tom, capo);
+            let r = vai(&id);
+            assert_eq!((&r["semis"], &r["musica"]["semis"], a.bib.ficha(&id).unwrap().semis), (&json!(n), &json!(n), n), "{tom} capo {capo}");
+        }
+        // sem mudar nada, não refaz o som
+        assert_eq!(vai(&id)["como"], "igual");
+        poe(&id, "A", 0);
+        // tocando não mexe, e a cifra continua lá
+        a.painel.tocando.store(true, Relaxed);
+        assert!(web(&a, "tom_cifra", json!({"id": id})).unwrap_err().contains("Pare a música"));
+        a.painel.tocando.store(false, Relaxed);
+        assert_eq!(a.bib.ficha(&id).unwrap().cifra.tom, "A");
+        assert_eq!((&vai(&id)["antes"], &web(&a, "tom_cifra", json!({"id": id, "volta": 0})).unwrap()["semis"]), (&json!(0), &json!(0)));
+        // música que não está aberta, com o tom que o app só palpitou
+        let mut f = a.bib.ficha(&outra).unwrap();
+        f.tom_incerto = true;
+        a.bib.salva(&f).unwrap();
+        poe(&outra, "F", 0);
+        let r = vai(&outra);
+        assert_eq!((&r["como"], &r["de"], &r["semis"], a.bib.ficha(&outra).unwrap().semis), (&json!("confira"), &json!("G"), &json!(-2), 0));
+        assert_eq!(web(&a, "tom_cifra", json!({"id": outra, "certo": true})).unwrap()["musica"], Value::Null);
+        let f = a.bib.ficha(&outra).unwrap();
+        assert_eq!((f.semis, f.tom_incerto), (-2, false));
+        web(&a, "renomeia", json!({"id": outra, "nome": "Outra", "tom": ""})).unwrap();
+        assert_eq!(vai(&outra)["como"], "musica_sem_tom");
     }
     #[test]
     fn trechos_seguem_o_texto_e_o_nome_da_parte() {
