@@ -1,5 +1,6 @@
 // tudo o que mudou, da versão mais nova para a mais antiga. n = novo, m = mudou, c = corrigido
 const HISTORICO=[
+{v:'1.1.1',d:'27/12/2026',n:['O endereço para abrir no celular aparece também direto nos Ajustes'],c:['No Linux, a janela Abrir em outro aparelho podia aparecer em branco']},
 {v:'1.1.0',d:'26/12/2026',n:['Exportar e importar a configuração das músicas: partes, guias, cifra e slides, num arquivo pequeno e sem o áudio','O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome','Histórico de versões em Sobre']},
 {v:'1.0.9',d:'26/12/2026',n:['Usar a guia do app na edição da música, com um volume só dela, para multitrack com guia em outra língua'],c:['Com a edição aberta, a tela ficava lenta e podia mostrar "Sem contato com o computador"']},
 {v:'1.0.8',d:'26/12/2026',n:['Ao marcar a cifra, o app pergunta que parte começa agora','Botão Acabou a parte, também na seta para baixo'],m:['A folha da cifra só volta quando você manda'],c:['Estrofe escrita duas vezes na folha era confundida com o refrão']},
