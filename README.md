@@ -80,12 +80,16 @@ Para a cifra, abra a aba **Cifra** e escolha o PDF da sua pasta de louvor, uma v
 
 ## Músicas em um HD externo
 
-O Multitrack guarda cada música inteira, já pronta para tocar, e não usa mais os arquivos de onde ela veio. Para ela não ocupar espaço em dobro:
+O Multitrack não copia as músicas. Ele guarda só o lugar de cada arquivo e toca direto de lá, no computador ou no HD externo. Por isso, **não apague nem mude de lugar a pasta de uma música**. Se mudar, abra o lápis da música e use **Procurar os áudios**.
 
-- **Depois de importar**, o programa oferece mandar os áudios originais para a Lixeira. Os que estão em pendrive, no Google Drive ou no OneDrive não entram na oferta.
-- **Em Ajustes, Onde ficam as músicas**, escolha **Mudar para um HD**. O programa copia, confere e só depois apaga do lugar antigo.
+Para o HD externo não atrapalhar na hora de tocar:
 
-Deixe o HD sempre ligado. Sem ele, as músicas não aparecem, mas os repertórios continuam guardados e tudo volta quando ele é ligado. Não tire o HD com a música tocando: o programa pode fechar.
+- **Planeje pelo dia:** no lápis do repertório, preencha **Dia do evento**. O programa copia para o computador as músicas que estão no HD e apaga as cópias no dia seguinte.
+- **Música de última hora:** ao abrir uma música do HD que não está preparada, o programa pergunta se copia na hora ou toca direto do HD. Tocando direto, não tire o HD: o programa pode fechar.
+
+MP3, M4A, zip e música com o tom ou a velocidade mudados também precisam de um áudio pronto. Ele é feito quando a música abre, ou antes, se o repertório tiver data, e some depois.
+
+Músicas de versões antigas ainda têm uma cópia dentro do programa. Em **Ajustes, Espaço no computador**, ele procura os originais, compara o som inteiro e só então apaga a cópia.
 
 ## Notebook escondido
 

@@ -1,9 +1,11 @@
 //! Músicas no disco: importar uma pasta de faixas, descobrir o andamento pelo click e salvar.
 
 use crate::cifra::Cifra;
+use crate::fonte::{longe, Origem, Som};
 use crate::motor::{Faixa, Item, Musica, SR};
 use rubato::Resampler;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -52,6 +54,9 @@ pub struct FaixaInfo {
     /// sem valor = inteira, no lugar em que veio
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corte: Option<Corte>,
+    /// o arquivo da pessoa, que é o que toca. Sem valor = de antes da 1.3, com o áudio guardado no programa
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origem: Option<Origem>,
 }
 
 impl FaixaInfo {
@@ -307,7 +312,7 @@ impl Ficha {
         guias.sort();
         let posta = |(i, x): (usize, &Faixa)| {
             let (desl, de, ate) = self.faixas.get(i).map_or((0, 0, x.quadros), |f| f.trecho(self.veloc, x.quadros));
-            Faixa { mapa: x.mapa.clone(), desl, de, ate, ..*x }
+            Faixa { som: x.som.clone(), desl, de, ate, ..*x }
         };
         Musica {
             faixas: Arc::new(faixas.iter().enumerate().map(posta).collect()),
@@ -324,6 +329,15 @@ impl Ficha {
 }
 
 pub const PROVISORIA: &str = ".importando-";
+pub const PAREI: &str = "Parei antes de terminar";
+/// desenho de cada faixa, guardado para não ler o áudio de novo
+const ONDAS: &str = "ondas.json";
+/// dentro de `prontas/música`: até que dia o áudio copiado na hora fica
+const ATE: &str = "ate";
+/// acabou de entrar: a pessoa costuma abrir logo
+const NOVA: &str = "nova";
+/// o que precisa sobrar livre no disco
+const SOBRA: u64 = 500 << 20;
 
 /// música, faixas (arquivo e tamanho) e o volume de cada uma, 20 pontos por segundo
 type Ondas = (String, Vec<(String, i64)>, Arc<Vec<Vec<f32>>>);
@@ -335,6 +349,59 @@ pub struct Biblioteca {
     pub casa: crate::lugar::Casa,
     /// ondas da última música pedida
     ondas: Mutex<Option<Ondas>>,
+    /// músicas que a pessoa mandou tocar direto do HD, sem copiar antes
+    pub direto: Mutex<HashSet<String>>,
+}
+
+/// Onde um áudio é feito, com o zip que ele precisar. A provisória some no fim.
+struct Oficina {
+    dir: PathBuf,
+    some: bool,
+    zip: Mutex<Option<(PathBuf, Arc<crate::compacto::Aberto>)>>,
+}
+impl Oficina {
+    fn nova(dir: PathBuf, some: bool) -> R<Self> {
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        Ok(Self { dir, some, zip: Mutex::new(None) })
+    }
+    /// O arquivo de verdade de uma faixa, tirado do zip se for o caso.
+    fn arquivo(&self, o: &Origem, segue: &(dyn Fn() -> bool + Sync), aviso: &(dyn Fn(String) + Sync)) -> R<(PathBuf, Option<Arc<crate::compacto::Aberto>>)> {
+        let a = o.acha()?;
+        let Some(d) = &o.dentro else { return Ok((a, None)) };
+        let mut g = self.zip.lock().unwrap();
+        if g.as_ref().is_none_or(|x| x.0 != a) {
+            *g = None;
+            let parar = std::sync::atomic::AtomicBool::new(false);
+            let olha = || {
+                if !segue() {
+                    parar.store(true, Ordering::Relaxed);
+                }
+                false
+            };
+            let z = crate::compacto::abre(&self.dir, &a, &crate::compacto::LIMITES, &parar, &olha, aviso);
+            *g = Some((a, Arc::new(z.map_err(|m| if m == crate::compacto::CANCELADA { PAREI.into() } else { m })?)));
+        }
+        let z = g.as_ref().unwrap().1.clone();
+        Ok((z.casa().join(d), Some(z)))
+    }
+}
+impl Drop for Oficina {
+    fn drop(&mut self) {
+        *self.zip.lock().unwrap() = None;
+        if self.some {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// Uma música antiga e a pasta onde os áudios dela apareceram.
+#[derive(Clone, Serialize, Debug)]
+pub struct Achada {
+    pub id: String,
+    pub nome: String,
+    pub pasta: PathBuf,
+    pub longe: bool,
+    pub bytes: u64,
 }
 
 impl Biblioteca {
@@ -350,7 +417,11 @@ impl Biblioteca {
             }
         }
         casa.sobras();
-        Ok(Self { raiz, casa, ondas: Mutex::new(None) })
+        // trabalho interrompido: só coisa nossa, feita de novo quando precisar
+        for x in std::fs::read_dir(raiz.join("prontas")).into_iter().flatten().flatten().filter(|x| x.file_name().to_string_lossy().starts_with('.')) {
+            let _ = std::fs::remove_dir_all(x.path());
+        }
+        Ok(Self { raiz, casa, ondas: Mutex::new(None), direto: Default::default() })
     }
     fn musicas(&self) -> R<PathBuf> {
         Ok(self.casa.agora()?.join("musicas"))
@@ -387,51 +458,212 @@ impl Biblioteca {
         v.sort_by_key(|f| f.nome.to_lowercase());
         v
     }
+    /// Os áudios que o programa deixou prontos para esta música, sempre no computador.
+    pub fn prontas(&self, id: &str) -> PathBuf {
+        self.raiz.join("prontas").join(id)
+    }
+    /// O som de uma faixa, se já dá para tocar. `direto`: vale tocar de um HD externo.
+    fn pronta(&self, p: &Path, f: &Ficha, x: &FaixaInfo, direto: bool) -> R<Option<Som>> {
+        let n = x.arq_em(f.semis, f.veloc);
+        let t = self.prontas(&f.id).join(&n);
+        if t.is_file() {
+            return Som::pcm(&t, x.canais).map(Some);
+        }
+        let velha = p.join(&n);
+        if velha.is_file() && (direto || !longe(&velha)) {
+            return Som::pcm(&velha, x.canais).map(Some);
+        }
+        let Some(o) = x.origem.as_ref().filter(|o| o.dentro.is_none() && n == x.arq) else { return Ok(None) };
+        let a = o.acha()?;
+        if !direto && longe(&a) {
+            return Ok(None);
+        }
+        Ok(Som::wav(&a, x.canais)?.filter(|s| s.quadros == x.quadros))
+    }
+    /// As faixas que ainda precisam de um áudio pronto, e quanto ele ocupa.
+    pub fn falta<'a>(&self, f: &'a Ficha, direto: bool) -> R<(Vec<&'a FaixaInfo>, u64)> {
+        let p = self.pasta(&f.id)?;
+        let mut v = vec![];
+        for x in &f.faixas {
+            if self.pronta(&p, f, x, direto).map_err(|m| format!("{}: {m}", x.nome))?.is_none() {
+                v.push(x);
+            }
+        }
+        let b = v.iter().map(|x| crate::tom::tamanho(x.quadros, f.veloc) as u64 * x.canais.max(1) as u64 * 2).sum();
+        Ok((v, b))
+    }
+    pub fn vai_direto(&self, id: &str) -> bool {
+        self.direto.lock().unwrap().contains(id)
+    }
     pub fn abre(&self, f: &Ficha) -> R<Arc<Vec<Faixa>>> {
-        abre_em(&self.pasta(&f.id)?, f).map(Arc::new)
+        let (p, direto) = (self.pasta(&f.id)?, self.vai_direto(&f.id));
+        f.faixas.iter().map(|x| self.pronta(&p, f, x, direto)?.map(|s| em_faixa(s, x)).ok_or(format!("{}: o áudio ainda não está pronto. Abra a música de novo.", x.nome))).collect::<R<Vec<_>>>().map(Arc::new)
     }
 
-    /// Deixa prontas as faixas no tom e na velocidade pedidos e apaga as que não se usam mais.
+    /// Faz o áudio pronto de uma faixa, em 16 bits e 48 kHz, no tom e na velocidade da música.
+    fn faz_uma(&self, f: &Ficha, x: &FaixaInfo, of: &Oficina, segue: &(dyn Fn() -> bool + Sync), aviso: &(dyn Fn(String) + Sync)) -> R<()> {
+        let n = x.arq_em(f.semis, f.veloc);
+        let velha = self.pasta(&f.id)?.join(&x.arq);
+        let base = [velha, self.prontas(&f.id).join(&x.arq)].into_iter().find(|b| b.is_file());
+        let cru = |para: &Path| -> R<()> {
+            let o = x.origem.as_ref().ok_or("Falta um arquivo desta música. Importe a pasta de novo.")?;
+            let (a, _z) = of.arquivo(o, segue, aviso)?;
+            refaz_pcm(&a, para, x, segue)
+        };
+        if n == x.arq {
+            return match base {
+                Some(b) => copia_pcm(&b, &of.dir.join(&n), segue),
+                None => cru(&of.dir.join(&n)),
+            };
+        }
+        let (b, meu) = match base {
+            Some(b) => (b, false),
+            None => (of.dir.join(&x.arq).with_extension("cru"), true),
+        };
+        if meu {
+            cru(&b)?;
+        }
+        let r = if segue() { crate::tom::converte(&b, &of.dir.join(&n), x.canais.max(1), if x.fica() { 0 } else { f.semis }, f.veloc, e_click(&x.nome)) } else { Err(PAREI.into()) };
+        if meu {
+            let _ = std::fs::remove_file(b);
+        }
+        r
+    }
+    /// Deixa a música pronta para tocar, até `max` faixas por vez, e tira o que não se usa mais.
+    /// Só copia o que não dá para tocar direto do original. Devolve quantas faixas ainda faltam.
+    pub fn prepara(&self, f: &Ficha, direto: bool, max: usize, segue: &(dyn Fn() -> bool + Sync), aviso: &(dyn Fn(String) + Sync)) -> R<usize> {
+        let (mut falta, bytes) = self.falta(f, direto)?;
+        let total = falta.len();
+        if total > 0 {
+            let of = Oficina::nova(self.prontas(&f.id), false)?;
+            if crate::compacto::livre(&of.dir).is_some_and(|l| l < bytes + SOBRA) {
+                return Err(format!("{CHEIO} Preciso de {} MB para preparar esta música.", (bytes + SOBRA) / 1_000_000));
+            }
+            // abrir o zip uma vez para cada faixa levaria uma eternidade
+            if !falta.iter().any(|x| x.origem.as_ref().is_some_and(|o| o.dentro.is_some())) {
+                falta.truncate(max);
+            }
+            let (prox, feitas) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let erro = Mutex::new(None);
+            std::thread::scope(|s| {
+                // metade do processador, para o som que estiver tocando não sofrer
+                let n = std::thread::available_parallelism().map_or(4, |n| n.get());
+                // cada faixa entra inteira na memória: com 2 núcleos vai uma por vez
+                for _ in 0..(n / 2).clamp(1, 5).min(falta.len()) {
+                    s.spawn(|| loop {
+                        if erro.lock().unwrap().is_some() {
+                            break;
+                        }
+                        let Some(x) = falta.get(prox.fetch_add(1, Ordering::Relaxed)) else { break };
+                        aviso(format!("Preparando o som: {} de {} faixas", feitas.load(Ordering::Relaxed) + 1, falta.len()));
+                        if let Err(m) = self.faz_uma(f, x, &of, segue, aviso) {
+                            *erro.lock().unwrap() = Some(if m == PAREI { m } else { format!("{}: {m}", x.nome) });
+                        }
+                        feitas.fetch_add(1, Ordering::Relaxed);
+                    });
+                }
+            });
+            if let Some(m) = erro.into_inner().unwrap() {
+                return Err(m);
+            }
+        }
+        let resta = total - falta.len();
+        if resta == 0 {
+            self.arruma(f);
+        }
+        Ok(resta)
+    }
+    /// Deixa pronta de uma vez só.
     pub fn prepara_tom(&self, f: &Ficha, aviso: &(dyn Fn(String) + Sync)) -> R<()> {
-        let p = self.pasta(&f.id)?;
-        let falta: Vec<&FaixaInfo> = f.faixas.iter().filter(|x| !p.join(x.arq_em(f.semis, f.veloc)).exists()).collect();
-        if falta.iter().any(|x| !p.join(&x.arq).exists()) {
-            return Err("Falta um arquivo desta música. Importe a pasta de novo.".into());
-        }
-        let (prox, feitas) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let erro = Mutex::new(None);
-        std::thread::scope(|s| {
-            // metade do processador, para o som que estiver tocando não sofrer
-            let n = std::thread::available_parallelism().map_or(4, |n| n.get());
-            // cada faixa entra inteira na memória: com 2 núcleos vai uma por vez
-            for _ in 0..(n / 2).clamp(1, 5).min(falta.len()) {
-                s.spawn(|| loop {
-                    let Some(x) = falta.get(prox.fetch_add(1, Ordering::Relaxed)) else { break };
-                    aviso(format!("Preparando o som: {} de {} faixas", feitas.load(Ordering::Relaxed) + 1, falta.len()));
-                    if let Err(m) = crate::tom::converte(&p.join(&x.arq), &p.join(x.arq_em(f.semis, f.veloc)), x.canais.max(1), if x.fica() { 0 } else { f.semis }, f.veloc, e_click(&x.nome)) {
-                        *erro.lock().unwrap() = Some(format!("{}: {m}", x.nome));
-                    }
-                    feitas.fetch_add(1, Ordering::Relaxed);
-                });
-            }
-        });
-        if let Some(m) = erro.into_inner().unwrap() {
-            return Err(m);
-        }
+        self.prepara(f, self.vai_direto(&f.id), usize::MAX, &|| true, aviso).map(|_| ())
+    }
+    /// Tira os áudios que esta música não usa mais. O que ainda está tocando sai na próxima vez.
+    fn arruma(&self, f: &Ficha) {
         let usa: Vec<String> = f.faixas.iter().map(|x| x.arq_em(f.semis, f.veloc)).collect();
-        for x in std::fs::read_dir(&p).map_err(e)?.flatten() {
+        for x in std::fs::read_dir(self.prontas(&f.id)).into_iter().flatten().flatten() {
             let n = x.file_name().to_string_lossy().to_string();
-            let solta = n.ends_with(".pcm") && !n.contains(TOM) && !f.faixas.iter().any(|x| x.arq == n); // faixa tirada
-            if solta || (n.contains(TOM) && !usa.contains(&n)) {
-                let _ = std::fs::remove_file(x.path()); // se ainda está tocando, sai na próxima vez
+            if n != ATE && !usa.contains(&n) {
+                let _ = std::fs::remove_file(x.path());
             }
         }
-        Ok(())
+        for x in self.pasta(&f.id).ok().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten() {
+            let n = x.file_name().to_string_lossy().to_string();
+            // sem original conhecido, este é o único áudio que existe
+            let guarda = f.faixas.iter().any(|x| x.arq == n && x.origem.is_none());
+            if n.ends_with(".pcm") && if n.contains(TOM) { !usa.contains(&n) } else { !guarda } {
+                let _ = std::fs::remove_file(x.path());
+            }
+        }
+    }
+    /// Copiada na hora: fica no computador até acabar este dia.
+    pub fn fica_ate(&self, id: &str, dia: &str) {
+        let p = self.prontas(id);
+        if p.is_dir() {
+            let _ = std::fs::write(p.join(ATE), dia);
+        }
+    }
+    /// Apaga os áudios prontos das músicas que não estão em `ficam` nem foram copiadas para hoje.
+    pub fn varre(&self, ficam: &HashSet<String>, hoje: &str) {
+        for x in std::fs::read_dir(self.raiz.join("prontas")).into_iter().flatten().flatten() {
+            let id = x.file_name().to_string_lossy().to_string();
+            let ate = std::fs::read_to_string(x.path().join(ATE)).unwrap_or_default();
+            let nova = x.path().join(NOVA).metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t.as_secs() < 600));
+            if !nova && !id.starts_with('.') && !ficam.contains(&id) && ate.as_str() < hoje {
+                let _ = std::fs::remove_dir_all(x.path());
+            }
+        }
+        // nas músicas de antes da 1.3, o tom mudado morava junto com elas
+        for x in self.musicas().ok().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten() {
+            if ficam.contains(x.file_name().to_string_lossy().as_ref()) {
+                continue;
+            }
+            for a in std::fs::read_dir(x.path()).into_iter().flatten().flatten() {
+                let n = a.file_name().to_string_lossy().to_string();
+                if n.ends_with(".pcm") && n.contains(TOM) {
+                    let _ = std::fs::remove_file(a.path());
+                }
+            }
+        }
+    }
+    /// Apaga o áudio guardado das faixas que agora têm original. Espera o som soltar os arquivos. Devolve os bytes que saíram.
+    pub fn tira_velhas(&self, f: &Ficha) -> u64 {
+        let Ok(p) = self.pasta(&f.id) else { return 0 };
+        let mut v: Vec<(PathBuf, u64)> = f.faixas.iter().filter(|x| x.origem.is_some()).filter_map(|x| Some((p.join(&x.arq), p.join(&x.arq).metadata().ok()?.len()))).collect();
+        let total: u64 = v.iter().map(|x| x.1).sum();
+        for _ in 0..50 {
+            v.retain(|x| std::fs::remove_file(&x.0).is_err());
+            if v.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        self.arruma(f);
+        total - v.iter().map(|x| x.1).sum::<u64>()
+    }
+    /// Bytes dos áudios prontos, e quantas músicas antigas ainda guardam o áudio no programa (com quantos bytes).
+    pub fn pesos(&self) -> (u64, usize, u64) {
+        let soma = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten().filter(|x| x.path().extension().is_some_and(|e| e == "pcm")).filter_map(|x| x.metadata().ok()).map(|m| m.len()).sum::<u64>();
+        let prontas = std::fs::read_dir(self.raiz.join("prontas")).into_iter().flatten().flatten().map(|x| soma(&x.path())).sum();
+        let velhas: Vec<u64> = self.todas().iter().filter(|f| antiga(f)).filter_map(|f| Some(soma(&self.pasta(&f.id).ok()?))).collect();
+        (prontas, velhas.len(), velhas.iter().sum())
+    }
+    /// Um som para ler agora, sem deixar nada no disco depois.
+    fn som_de(&self, f: &Ficha, x: &FaixaInfo, of: &Oficina) -> R<Som> {
+        if let Some(s) = self.pronta(&self.pasta(&f.id)?, f, x, true)? {
+            return Ok(s);
+        }
+        self.faz_uma(f, x, of, &|| true, &|_| {})?;
+        Som::pcm(&of.dir.join(x.arq_em(f.semis, f.veloc)), x.canais)
+    }
+    fn provisoria(&self) -> R<Oficina> {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        Oficina::nova(self.raiz.join("prontas").join(format!(".ouve-{}", N.fetch_add(1, Ordering::Relaxed))), true)
     }
 
     /// Partes que a faixa guia fala, e quantas falas ficaram sem entender.
     pub fn ouve_guia(&self, f: &Ficha) -> R<(Vec<Parte>, usize)> {
-        ouve(&self.pasta(&f.id)?, f).ok_or("Esta música não tem faixa guia".into())
+        let of = self.provisoria()?;
+        ouve(&|x| self.som_de(f, x, &of), f)?.ok_or("Esta música não tem faixa guia".into())
     }
     pub fn capa(&self, id: &str) -> R<(String, Vec<u8>)> {
         let n = self.ficha(id)?.capa.filter(|n| !n.contains(['/', '\\', ':'])).ok_or("sem capa")?;
@@ -447,16 +679,18 @@ impl Biblioteca {
     }
     /// Procura o que falta na música: (tom, partes e capa).
     pub fn completa(&self, f: &mut Ficha) -> R<Vec<&'static str>> {
-        let p = self.pasta(&f.id)?;
+        let of = self.provisoria()?;
         let mut fez = vec![];
         if f.tom.is_empty() {
-            if let Some((t, duvida)) = crate::analise::tom(&p, f) {
+            // o tom da ficha é o da gravação
+            let cru = Ficha { semis: 0, veloc: 1.0, ..f.clone() };
+            if let Some((t, duvida)) = crate::analise::tom(&|x| self.som_de(&cru, x, &of), &cru) {
                 (f.tom, f.tom_incerto) = (t, duvida);
                 fez.push("tom");
             }
         }
         if f.partes.is_empty() && f.bpm > 0.0 {
-            if let Some((v, _)) = ouve(&p, f).filter(|x| !x.0.is_empty()) {
+            if let Some((v, _)) = ouve(&|x| self.som_de(f, x, &of), f)?.filter(|x| !x.0.is_empty()) {
                 f.partes = v;
                 fez.push("partes");
             }
@@ -482,24 +716,31 @@ impl Biblioteca {
         if v.is_empty() {
             return Err("Não achei arquivos de áudio nessa pasta".into());
         }
-        v.into_iter().map(|(p, a)| self.importa_uma(&p, a, aviso)).collect()
+        v.into_iter().map(|(p, a)| self.importa_uma(&p, a, None, aviso)).collect()
     }
 
-    pub fn importa_uma(&self, pasta: &Path, arqs: Vec<PathBuf>, aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
+    /// `zip`: o arquivo de onde `arqs` saiu, e a pasta provisória em que foi aberto.
+    pub fn importa_uma(&self, pasta: &Path, arqs: Vec<PathBuf>, zip: Option<(&Path, &crate::compacto::Aberto)>, aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
         if arqs.len() > crate::motor::GUIA {
             return Err(format!("Essa pasta tem {} faixas. O limite é {}.", arqs.len(), crate::motor::GUIA));
         }
         let pistas = crate::projeto::da_pasta(pasta);
         let id = self.id_livre(&pistas.nome)?;
+        let origens = arqs.iter().map(|a| match zip {
+            None => Origem::nova(a),
+            Some((z, d)) => Ok(Origem { dentro: Some(a.strip_prefix(d.casa()).map_err(e)?.into()), ..Origem::nova(z)? }),
+        }).collect::<R<Vec<_>>>()?;
         // converte numa pasta provisória e só no fim dá o nome certo: fechar no meio não deixa resto
         let destino = self.musicas()?.join(format!("{PROVISORIA}{id}"));
         std::fs::create_dir_all(&destino).map_err(e)?;
-        let r = self.converte(&destino, &id, &pistas, crate::projeto::acha(pasta, &arqs), acha_capa(pasta), &arqs, aviso).and_then(|f| {
+        let r = self.converte(&destino, &id, &pistas, crate::projeto::acha(pasta, &arqs), acha_capa(pasta), &arqs, origens, aviso).and_then(|f| {
             let certo = self.pasta(&id)?;
             if certo.exists() {
                 std::fs::remove_dir_all(&certo).map_err(e)?; // conferido por so_resto
             }
-            std::fs::rename(&destino, certo).map_err(e)?;
+            std::fs::rename(&destino, &certo).map_err(e)?;
+            let _ = std::fs::remove_dir_all(self.prontas(&id)); // de outra música que tinha este nome
+            self.aproveita(&f, &f.faixas, &certo, true)?;
             let mut f = f;
             if f.capa.is_none() && !cfg!(test) {
                 aviso(format!("{}: procurando a capa", f.nome));
@@ -514,6 +755,33 @@ impl Biblioteca {
             let _ = std::fs::remove_dir_all(&destino);
         }
         r
+    }
+
+    /// O áudio convertido só serviu para ouvir a música. O que dá para tocar do original some;
+    /// o que não dá fica pronto, porque a pessoa costuma abrir a música logo depois. Só a última importada fica assim.
+    fn aproveita(&self, f: &Ficha, faixas: &[FaixaInfo], de: &Path, nova: bool) -> R<()> {
+        let (p, t) = (self.pasta(&f.id)?, self.prontas(&f.id));
+        if nova {
+            for x in std::fs::read_dir(self.raiz.join("prontas")).into_iter().flatten().flatten().filter(|x| x.path().join(NOVA).is_file()) {
+                let _ = std::fs::remove_dir_all(x.path());
+            }
+        }
+        for x in faixas {
+            let a = de.join(&x.arq);
+            // sem o convertido no caminho, para saber se o original basta
+            let lado = a.with_extension("cru");
+            std::fs::rename(&a, &lado).map_err(e)?;
+            let basta = x.arq_em(f.semis, f.veloc) == x.arq && self.pronta(&p, f, x, false).is_ok_and(|s| s.is_some());
+            let guarda = || {
+                std::fs::create_dir_all(&t)?;
+                std::fs::write(t.join(NOVA), b"")?;
+                std::fs::rename(&lado, t.join(&x.arq))
+            };
+            if basta || guarda().is_err() {
+                let _ = std::fs::remove_file(&lado);
+            }
+        }
+        Ok(())
     }
 
     fn id_livre(&self, nome: &str) -> R<String> {
@@ -629,12 +897,16 @@ impl Biblioteca {
         }
         let p = self.pasta(&f.id)?;
         let numero = |n: &str| n.split('.').next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
-        let ja = std::fs::read_dir(&p).map_err(e)?.flatten().map(|x| numero(&x.file_name().to_string_lossy())).max().unwrap_or(0);
+        let ja = std::fs::read_dir(&p).map_err(e)?.flatten().map(|x| numero(&x.file_name().to_string_lossy())).chain(f.faixas.iter().map(|x| numero(&x.arq))).max().unwrap_or(0);
+        let origens = arqs.iter().map(|a| Origem::nova(a)).collect::<R<Vec<_>>>()?;
         let destino = self.musicas()?.join(format!("{PROVISORIA}{}", f.id));
         std::fs::create_dir_all(&destino).map_err(e)?;
         let r = converte_faixas(&destino, ja, &f.nome, &arqs, aviso).and_then(|v| {
-            for (x, _, c) in v {
-                std::fs::rename(destino.join(&x.arq), p.join(&x.arq)).map_err(e)?;
+            let mut ondas = self.ondas_guardadas(&f.id);
+            for ((mut x, onda, c), o) in v.into_iter().zip(origens) {
+                x.origem = Some(o);
+                self.aproveita(f, std::slice::from_ref(&x), &destino, false)?;
+                ondas.insert(x.arq.clone(), em_pontos(&onda));
                 // o click da música nova mostra onde cai o tempo 1
                 if let Some(c) = c.filter(|c| f.faixas.is_empty() && f.partes.is_empty() && f.guias.is_empty() && (c.bpm / f.bpm - 1.0).abs() < 0.01) {
                     f.inicio = c.inicio;
@@ -642,6 +914,7 @@ impl Biblioteca {
                 f.duracao = f.duracao.max(crate::tom::tamanho(x.quadros, f.veloc));
                 f.faixas.push(x);
             }
+            grava(&p.join(ONDAS), &serde_json::to_vec(&ondas).map_err(e)?)?;
             *self.ondas.lock().unwrap() = None;
             self.desenha(f)
         });
@@ -656,6 +929,9 @@ impl Biblioteca {
         self.desenha(f)
     }
 
+    fn ondas_guardadas(&self, id: &str) -> HashMap<String, Vec<u16>> {
+        self.pasta(id).ok().and_then(|p| std::fs::read(p.join(ONDAS)).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
     /// Desenho de cada faixa, inteira e na velocidade original.
     pub fn ondas(&self, f: &Ficha) -> R<Arc<Vec<Vec<f32>>>> {
         let chave: Vec<_> = f.faixas.iter().map(|x| (x.arq.clone(), x.quadros)).collect();
@@ -663,8 +939,23 @@ impl Biblioteca {
         if let Some((_, _, v)) = g.as_ref().filter(|o| o.0 == f.id && o.1 == chave) {
             return Ok(v.clone());
         }
-        let p = self.pasta(&f.id)?;
-        let v = Arc::new(f.faixas.iter().map(|x| onda_de(&p, x)).collect::<R<Vec<_>>>()?);
+        let mut guardadas = self.ondas_guardadas(&f.id);
+        let cru = Ficha { semis: 0, veloc: 1.0, ..f.clone() };
+        let (mut of, mut v) = (None, vec![]);
+        for x in &f.faixas {
+            if !guardadas.get(&x.arq).is_some_and(|o| o.len() == (x.quadros as usize).div_ceil(2400)) {
+                if of.is_none() {
+                    of = Some(self.provisoria()?);
+                }
+                let s = self.som_de(&cru, x, of.as_ref().unwrap()).map_err(|m| format!("{}: {m}", x.nome))?;
+                guardadas.insert(x.arq.clone(), em_pontos(&onda_de(&s)));
+            }
+            v.push(guardadas[&x.arq].iter().map(|p| *p as f32 / 65535.0).collect());
+        }
+        if of.is_some() {
+            grava(&self.pasta(&f.id)?.join(ONDAS), &serde_json::to_vec(&guardadas).map_err(e)?)?;
+        }
+        let v = Arc::new(v);
         *g = Some((f.id.clone(), chave, v.clone()));
         Ok(v)
     }
@@ -686,12 +977,14 @@ impl Biblioteca {
         Ok(())
     }
 
-    fn converte(&self, destino: &Path, id: &str, pistas: &crate::projeto::DoNome, projeto: Option<crate::projeto::Projeto>, capa: Option<PathBuf>, arqs: &[PathBuf], aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
+    fn converte(&self, destino: &Path, id: &str, pistas: &crate::projeto::DoNome, projeto: Option<crate::projeto::Projeto>, capa: Option<PathBuf>, arqs: &[PathBuf], origens: Vec<Origem>, aviso: &(dyn Fn(String) + Sync)) -> R<Ficha> {
         let nome = &pistas.nome;
         let mut faixas = vec![];
         let mut soma: Vec<f32> = vec![];
-        let mut click = None;
-        for (f, picos, c) in converte_faixas(destino, 0, nome, arqs, aviso)? {
+        let (mut click, mut ondas) = (None, HashMap::new());
+        for ((mut f, picos, c), o) in converte_faixas(destino, 0, nome, arqs, aviso)?.into_iter().zip(origens) {
+            f.origem = Some(o);
+            ondas.insert(f.arq.clone(), em_pontos(&picos));
             if !f.fones {
                 soma.resize(soma.len().max(picos.len()), 0.0);
                 for (a, b) in soma.iter_mut().zip(&picos) {
@@ -744,21 +1037,22 @@ impl Biblioteca {
                 (f.tempos, f.bpm) = (4, b);
             }
         }
+        let convertida = |x: &FaixaInfo| Som::pcm(&destino.join(&x.arq), x.canais);
         if f.bpm == 0.0 {
             aviso(format!("{nome}: procurando o andamento"));
-            if let Some(c) = abre_em(destino, &f).ok().and_then(|x| acha_tempo(&x, &f, dito)) {
+            if let Some(c) = f.faixas.iter().map(|x| convertida(x).map(|s| em_faixa(s, x))).collect::<R<Vec<_>>>().ok().and_then(|x| acha_tempo(&x, &f, dito)) {
                 (f.bpm, f.tempos, f.inicio) = (c.bpm, c.tempos, c.inicio);
             }
         }
         // sem projeto do Ableton, quem sabe as partes é a faixa guia
         if f.partes.is_empty() {
-            if let Some((p, _)) = ouve(destino, &f) {
+            if let Some((p, _)) = ouve(&convertida, &f)? {
                 f.partes = p;
             }
         }
         if f.tom.is_empty() {
             aviso(format!("{nome}: ouvindo o tom"));
-            if let Some((t, duvida)) = crate::analise::tom(destino, &f) {
+            if let Some((t, duvida)) = crate::analise::tom(&convertida, &f) {
                 (f.tom, f.tom_incerto) = (t, duvida);
             }
         }
@@ -768,9 +1062,167 @@ impl Biblioteca {
                 f.capa = Some(n);
             }
         }
+        grava(&destino.join(ONDAS), &serde_json::to_vec(&ondas).map_err(e)?)?;
         grava(&destino.join("musica.json"), &serde_json::to_vec(&f).map_err(e)?)?;
         Ok(f)
     }
+
+    /// Acha, dentro de `pasta`, o arquivo de cada faixa desta música. Sem todos eles é erro, e nada muda.
+    /// Na música antiga, cada arquivo é ouvido inteiro e comparado com o áudio que o programa guardou.
+    pub fn liga(&self, f: &Ficha, pasta: &Path, segue: &(dyn Fn() -> bool + Sync), aviso: &(dyn Fn(String) + Sync)) -> R<Vec<(String, Origem)>> {
+        let mut achadas = vec![];
+        procura(pasta, 4, false, 200, &mut achadas);
+        let mut livres: Vec<PathBuf> = achadas.into_iter().flat_map(|x| x.1).collect();
+        let (p, mut v) = (self.pasta(&f.id)?, vec![]);
+        for (i, x) in f.faixas.iter().enumerate() {
+            aviso(format!("{}: conferindo {} de {} faixas", f.nome, i + 1, f.faixas.len()));
+            let velha = p.join(&x.arq);
+            let k = match &x.origem {
+                Some(o) if o.dentro.is_some() => return Err("Esta música veio de um zip. Importe o zip de novo.".into()),
+                Some(o) => livres.iter().position(|a| a.file_name() == o.arq.file_name() && a.metadata().is_ok_and(|m| m.len() == o.bytes)),
+                None => {
+                    // primeiro o que tem o mesmo nome; a pessoa pode ter mudado o nome da faixa no programa
+                    livres.sort_by_key(|a| !mesma_faixa(a, x));
+                    let mut k = None;
+                    for (j, a) in livres.iter().enumerate() {
+                        if !segue() {
+                            return Err(PAREI.into());
+                        }
+                        if mesmo_som(a, &velha, x) {
+                            k = Some(j);
+                            break;
+                        }
+                    }
+                    k
+                }
+            };
+            let Some(k) = k else { return Err(format!("Nessa pasta não está o áudio da faixa {}. Nada mudou.", x.nome)) };
+            v.push((x.arq.clone(), Origem::nova(&livres.remove(k))?));
+        }
+        Ok(v)
+    }
+    /// Procura no computador e nos discos ligados as pastas das músicas antigas. Só olha os nomes; quem ouve é `liga`.
+    pub fn acha_antigas(&self, onde: &[PathBuf], segue: &(dyn Fn() -> bool + Sync), aviso: &(dyn Fn(String) + Sync)) -> Vec<Achada> {
+        let velhas: Vec<Ficha> = self.todas().into_iter().filter(antiga).collect();
+        let mut melhor: Vec<Option<(usize, bool, PathBuf)>> = vec![None; velhas.len()];
+        let (mut fila, mut vistas, mut n) = (onde.iter().map(|p| (p.clone(), 0usize)).collect::<std::collections::VecDeque<_>>(), HashSet::new(), 0usize);
+        let ini = std::time::Instant::now();
+        while let Some((d, fundo)) = fila.pop_front() {
+            if !segue() || n > 100_000 || ini.elapsed().as_secs() > 120 {
+                break;
+            }
+            // na nuvem, conferir baixaria tudo da internet
+            if crate::fonte::na_nuvem(&d) || d.starts_with(&self.raiz) || !vistas.insert(d.clone()) {
+                continue;
+            }
+            n += 1;
+            if n % 500 == 0 {
+                aviso(format!("Procurando os áudios: {n} pastas olhadas"));
+            }
+            let mut arqs = vec![];
+            for x in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let (Ok(t), nome) = (x.file_type(), x.file_name().to_string_lossy().to_string()) else { continue };
+                if t.is_dir() && fundo < 8 && !nome.starts_with(['.', '$']) && !matches!(nome.as_str(), "Windows" | "Program Files" | "Program Files (x86)" | "ProgramData" | "AppData" | "node_modules" | "target" | "System Volume Information") {
+                    fila.push_back((x.path(), fundo + 1));
+                } else if t.is_file() && e_audio(&x.path()) && !nome.starts_with('.') {
+                    arqs.push(x.path());
+                }
+            }
+            for (f, m) in velhas.iter().zip(&mut melhor).filter(|(f, _)| arqs.len() >= f.faixas.len()) {
+                let iguais = f.faixas.iter().filter(|x| arqs.iter().any(|a| mesma_faixa(a, x))).count();
+                // empate: vale a que está no computador
+                let nota = (iguais, !longe(&d));
+                if iguais * 10 >= f.faixas.len() * 6 && m.as_ref().is_none_or(|m| nota > (m.0, m.1)) {
+                    *m = Some((nota.0, nota.1, d.clone()));
+                }
+            }
+        }
+        velhas.iter().zip(melhor).filter_map(|(f, m)| {
+            let (_, perto, pasta) = m?;
+            let bytes = f.faixas.iter().map(|x| x.quadros as u64 * x.canais.max(1) as u64 * 2).sum();
+            Some(Achada { id: f.id.clone(), nome: f.nome.clone(), pasta, longe: !perto, bytes })
+        }).collect()
+    }
+}
+
+const CHEIO: &str = "O disco do computador está quase cheio.";
+
+/// Música de antes da 1.3: o áudio dela mora no programa.
+pub fn antiga(f: &Ficha) -> bool {
+    f.faixas.iter().any(|x| x.origem.is_none())
+}
+fn mesma_faixa(a: &Path, x: &FaixaInfo) -> bool {
+    let n = nome_de(a);
+    n == x.nome || (x.guia == Some(true) && e_guia(&n))
+}
+fn em_faixa(som: Som, x: &FaixaInfo) -> Faixa {
+    let quadros = som.quadros;
+    Faixa { som: Arc::new(som), quadros, fones: x.fones, guia: x.guia == Some(true), desl: 0, de: 0, ate: quadros }
+}
+fn em_pontos(o: &[f32]) -> Vec<u16> {
+    o.iter().map(|v| (v.clamp(0.0, 1.0) * 65535.0) as u16).collect()
+}
+/// Lê o original de novo, do jeito que ele entrou, e grava em `para` só quando está inteiro.
+fn refaz_pcm(a: &Path, para: &Path, x: &FaixaInfo, segue: &(dyn Fn() -> bool + Sync)) -> R<()> {
+    let t = para.with_extension("novo");
+    let r = (|| {
+        let mut w = BufWriter::with_capacity(1 << 18, File::create(&t).map_err(e)?);
+        let mut n = 0i64;
+        decodifica_em(a, &mut |ch, d| {
+            if !segue() {
+                return Err(PAREI.into());
+            }
+            for q in d.chunks_exact(ch) {
+                for c in 0..x.canais.max(1) {
+                    w.write_all(&quantiza(q[c.min(ch - 1)])).map_err(e)?;
+                }
+            }
+            n += (d.len() / ch) as i64;
+            Ok(())
+        })?;
+        w.flush().map_err(e)?;
+        if n == x.quadros { Ok(()) } else { Err("o arquivo mudou depois que a música entrou. Importe a música de novo.".to_string()) }
+    })();
+    r.and_then(|_| std::fs::rename(&t, para).map_err(e)).inspect_err(|_| drop(std::fs::remove_file(&t)))
+}
+fn copia_pcm(de: &Path, para: &Path, segue: &(dyn Fn() -> bool + Sync)) -> R<()> {
+    use std::io::Read;
+    let t = para.with_extension("novo");
+    let r = (|| {
+        let (mut a, mut w, mut b) = (File::open(de).map_err(e)?, File::create(&t).map_err(e)?, vec![0u8; 1 << 20]);
+        loop {
+            if !segue() {
+                return Err(PAREI.to_string());
+            }
+            match a.read(&mut b).map_err(e)? {
+                0 => return Ok(()),
+                n => w.write_all(&b[..n]).map_err(e)?,
+            }
+        }
+    })();
+    r.and_then(|_| std::fs::rename(&t, para).map_err(e)).inspect_err(|_| drop(std::fs::remove_file(&t)))
+}
+/// O arquivo tem, do começo ao fim, o mesmo som que o programa guardou?
+fn mesmo_som(a: &Path, pcm: &Path, x: &FaixaInfo) -> bool {
+    let Some(m) = File::open(pcm).ok().and_then(|f| unsafe { memmap2::Mmap::map(&f) }.ok()) else { return false };
+    let (canais, mut n) = (x.canais.max(1), 0usize);
+    if m.len() as i64 != x.quadros * canais as i64 * 2 {
+        return false;
+    }
+    let r = decodifica_em(a, &mut |ch, d| {
+        for q in d.chunks_exact(ch) {
+            for c in 0..canais {
+                let g = m.get(n..n + 2).ok_or("maior")?;
+                // versões antigas do programa podiam arredondar diferente
+                if (i16::from_le_bytes([g[0], g[1]]) as i32 - i16::from_le_bytes(quantiza(q[c.min(ch - 1)])) as i32).abs() > 3 {
+                    return Err("outro som".into());
+                }
+                n += 2;
+            }
+        }
+        Ok(())
+    });
+    r.is_ok() && n == m.len()
 }
 
 /// Pastas com áudio: cada uma é uma música. Sem `links`, não segue atalhos nem entra em pasta oculta. Para ao passar de `limite`.
@@ -817,32 +1269,18 @@ fn converte_faixas(destino: &Path, ja: usize, nome: &str, arqs: &[PathBuf], avis
 }
 
 /// Volume de uma faixa inteira, 20 pontos por segundo.
-fn onda_de(p: &Path, x: &FaixaInfo) -> R<Vec<f32>> {
-    if x.quadros == 0 {
-        return Ok(vec![]);
-    }
-    let a = File::open(p.join(&x.arq)).map_err(|er| format!("{}: {er}", x.nome))?;
-    let mapa = unsafe { memmap2::Mmap::map(&a) }.map_err(e)?;
-    let pico = |c: &[u8]| c.chunks_exact(2).fold(0f32, |m, b| m.max((i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).abs()));
-    Ok(mapa.chunks(4800 * x.canais.max(1)).map(pico).collect())
+fn onda_de(s: &Som) -> Vec<f32> {
+    let mut b = [[0f32; 2]; 2400];
+    (0..s.quadros).step_by(2400).map(|q| {
+        s.le(q, &mut b);
+        b.iter().fold(0f32, |m, x| m.max(x[0].abs()).max(x[1].abs()))
+    }).collect()
 }
 
-fn abre_em(p: &Path, f: &Ficha) -> R<Vec<Faixa>> {
-    f.faixas
-        .iter()
-        .map(|x| {
-            let a = File::open(p.join(x.arq_em(f.semis, f.veloc))).map_err(|er| format!("{}: {er}", x.nome))?;
-            // o arquivo é nosso e ninguém escreve nele depois de importado
-            let mapa = Arc::new(unsafe { memmap2::Mmap::map(&a) }.map_err(e)?);
-            let quadros = (mapa.len() / 2 / x.canais.max(1)) as i64;
-            Ok(Faixa { mapa, canais: x.canais, quadros, fones: x.fones, guia: x.guia == Some(true), desl: 0, de: 0, ate: quadros })
-        })
-        .collect()
-}
-
-fn ouve(p: &Path, f: &Ficha) -> Option<(Vec<Parte>, usize)> {
-    let g = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| e_guia(&x.nome)))?;
-    crate::escuta::da_faixa(&p.join(g.arq_em(f.semis, f.veloc)), f, g.canais)
+/// O que a faixa guia fala. `None` = a música não tem guia.
+fn ouve(abre: &dyn Fn(&FaixaInfo) -> R<Som>, f: &Ficha) -> R<Option<(Vec<Parte>, usize)>> {
+    let Some(g) = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| e_guia(&x.nome))) else { return Ok(None) };
+    Ok(Some(crate::escuta::da_faixa(&abre(g)?, f)))
 }
 
 /// "Click 68bpm" diz 68.
@@ -932,10 +1370,11 @@ pub fn acha_tempo(faixas: &[Faixa], f: &Ficha, fixo: Option<f64>) -> Option<Clic
         let fx = &faixas[i];
         let (mut ant, mut e0) = (0f32, None);
         let mut en: Vec<f32> = Vec::with_capacity(n);
-        for q in fx.mapa.chunks_exact(H * fx.canais * 2) {
+        let mut b = [[0f32; 2]; H];
+        for q in 0..fx.quadros / H as i64 {
             let mut s = 0f32;
-            for v in q.chunks_exact(fx.canais * 2) {
-                let x = i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0;
+            fx.som.le(q * H as i64, &mut b);
+            for [x, _] in b {
                 s += (x - ant) * (x - ant);
                 ant = x;
             }
@@ -1035,10 +1474,15 @@ pub fn sem_nota(n: &str) -> bool {
     e_click(&n) || e_guia(&n) || n.split(|c: char| !c.is_alphanumeric()).any(|p| ["bat", "bateria", "drum", "drums", "perc", "percussao", "percussion", "kick", "bumbo", "snare", "caixa", "hat", "hats", "hihat", "chimbal", "tom", "toms", "tons", "overhead", "overheads", "oh", "cymbal", "cymbals", "pratos", "shaker", "claps", "clap", "palmas"].contains(&p.trim_end_matches(|c: char| c.is_ascii_digit())))
 }
 
-fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Option<Click>)> {
+/// O nome da faixa, tirado do arquivo: "03 - Baixo.wav" é "Baixo".
+fn nome_de(a: &Path) -> String {
     let cru = a.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let limpo = cru.trim_start_matches(|c: char| c.is_ascii_digit() || " .-_".contains(c)).trim();
-    let nome = if limpo.is_empty() { cru.clone() } else { limpo.to_string() };
+    if limpo.is_empty() { cru.clone() } else { limpo.to_string() }
+}
+
+fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Option<Click>)> {
+    let nome = nome_de(a);
     let (e_click, guia) = (e_click(&nome), e_guia(&nome));
     let arq = format!("{:02}.pcm", i + 1);
     let caminho = destino.join(&arq);
@@ -1077,11 +1521,11 @@ fn uma_faixa(a: &Path, destino: &Path, i: usize) -> R<(FaixaInfo, Vec<f32>, Opti
     }
     let achado = if e_click { acha_click(&mono) } else { None };
     let nome = if guia { "Guia".into() } else { nome };
-    let info = FaixaInfo { nome, arq, canais, quadros: total as i64, fones: e_click || guia, vol: 0.8, ganho: 0.0, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None };
+    let info = FaixaInfo { nome, arq, canais, quadros: total as i64, fones: e_click || guia, vol: 0.8, ganho: 0.0, mudo: false, fixa: None, lado: 0.0, guia: Some(guia), corte: None, origem: None };
     Ok((info, picos, achado))
 }
 
-fn quantiza(v: f32) -> [u8; 2] {
+pub fn quantiza(v: f32) -> [u8; 2] {
     ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()
 }
 

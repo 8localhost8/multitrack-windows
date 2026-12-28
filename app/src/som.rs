@@ -147,11 +147,7 @@ fn aquece(m: &Musica, painel: &Painel) {
         }
     }
     let faixas = m.faixas.iter();
-    let lugar = |f: &crate::motor::Faixa, (de, seg): (i64, i64)| {
-        let (b, de) = (f.canais as i64 * 2, de - f.desl);
-        let em = |q: i64| (q * b).clamp(0, f.mapa.len() as i64) as usize;
-        (em(de), em(de + seg * 48000))
-    };
+    let lugar = |f: &crate::motor::Faixa, (de, seg): (i64, i64)| f.som.bytes(de - f.desl, seg * 48000);
     let mut s = 0u8;
     for t in trechos {
         // pede tudo de uma vez: o disco junta os pedidos em vez de ir e voltar faixa por faixa
@@ -159,13 +155,13 @@ fn aquece(m: &Musica, painel: &Painel) {
         for f in faixas.clone() {
             let (a, z) = lugar(f, t);
             if a < z {
-                let _ = f.mapa.advise_range(memmap2::Advice::WillNeed, a, z - a);
+                let _ = f.som.mapa().advise_range(memmap2::Advice::WillNeed, a, z - a);
             }
         }
         for f in faixas.clone() {
             let (a, z) = lugar(f, t);
             for i in (a..z).step_by(4096) {
-                s = s.wrapping_add(f.mapa[i]);
+                s = s.wrapping_add(f.som.mapa()[i]);
             }
         }
     }

@@ -2,7 +2,7 @@
 //! disco de propósito (as faixas são mapeadas na memória e aquecidas por outra thread).
 //! O relógio é contado em amostras, então salto, guia e click caem exatamente no lugar.
 
-use memmap2::Mmap;
+use crate::fonte::Som;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -17,8 +17,7 @@ const BLOCO: usize = 128;
 const TETO: f32 = 0.89;
 
 pub struct Faixa {
-    pub mapa: Arc<Mmap>,
-    pub canais: usize,
+    pub som: Arc<Som>,
     pub quadros: i64,
     pub fones: bool,
     /// voz guia que já veio gravada na multitrack
@@ -33,50 +32,33 @@ pub struct Faixa {
 const BORDA: i64 = 240;
 
 impl Faixa {
-    #[inline]
+    #[cfg(test)]
     fn ler(&self, q: i64) -> (f32, f32) {
-        let q = q - self.desl;
-        if q < self.de || q >= self.ate {
-            return (0.0, 0.0);
-        }
-        let mut g = 1.0 / 32768.0;
-        if self.de > 0 && q - self.de < BORDA {
-            g *= (q - self.de) as f32 / BORDA as f32;
-        }
-        if self.ate < self.quadros && self.ate - q < BORDA {
-            g *= (self.ate - q) as f32 / BORDA as f32;
-        }
-        let i = q as usize * self.canais * 2;
-        let d = &self.mapa;
-        let a = i16::from_le_bytes([d[i], d[i + 1]]) as f32 * g;
-        if self.canais == 1 {
-            return (a, a);
-        }
-        (a, i16::from_le_bytes([d[i + 2], d[i + 3]]) as f32 * g)
+        let mut o = [[0f32; 2]; BLOCO];
+        self.ler_bloco(q, 1, &mut o);
+        (o[0][0], o[0][1])
     }
 
-    /// `n` quadros seguidos a partir de `q`: o mesmo que `ler`, um bloco por vez.
+    /// `n` quadros seguidos a partir de `q`, com silêncio fora do trecho que toca.
     #[inline]
     fn ler_bloco(&self, q: i64, n: usize, o: &mut [[f32; 2]; BLOCO]) {
-        let (a, z) = (q - self.desl, q - self.desl + n as i64);
-        let bordas = (self.de > 0 && a < self.de + BORDA) || (self.ate < self.quadros && z > self.ate - BORDA);
-        if a < self.de || z > self.ate || bordas {
-            for (i, x) in o[..n].iter_mut().enumerate() {
-                let (e, d) = self.ler(q + i as i64);
-                *x = [e, d];
-            }
-            return;
+        let q = q - self.desl;
+        let (a, z) = (q.max(self.de), (q + n as i64).min(self.ate));
+        if a >= z {
+            return o[..n].fill([0.0; 2]);
         }
-        const G: f32 = 1.0 / 32768.0;
-        let tam = self.canais * 2;
-        let d = &self.mapa[a as usize * tam..z as usize * tam];
-        if self.canais == 1 {
-            for (x, b) in o.iter_mut().zip(d.chunks_exact(2)) {
-                *x = [i16::from_le_bytes([b[0], b[1]]) as f32 * G; 2];
+        let (i, k) = ((a - q) as usize, (z - q) as usize);
+        o[..i].fill([0.0; 2]);
+        o[k..n].fill([0.0; 2]);
+        self.som.le(a, &mut o[i..k]);
+        if self.de > 0 && a < self.de + BORDA {
+            for (x, q) in o[i..k].iter_mut().zip(a..).take_while(|x| x.1 < self.de + BORDA) {
+                *x = x.map(|v| v * (q - self.de) as f32 / BORDA as f32);
             }
-        } else {
-            for (x, b) in o.iter_mut().zip(d.chunks_exact(tam)) {
-                *x = [i16::from_le_bytes([b[0], b[1]]) as f32 * G, i16::from_le_bytes([b[2], b[3]]) as f32 * G];
+        }
+        if self.ate < self.quadros && z > self.ate - BORDA {
+            for (x, q) in o[i..k].iter_mut().zip(a..).filter(|x| x.1 > self.ate - BORDA) {
+                *x = x.map(|v| v * (self.ate - q) as f32 / BORDA as f32);
             }
         }
     }

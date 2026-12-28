@@ -56,6 +56,12 @@ pub struct Aberto {
     casa: PathBuf,
     pub musicas: Vec<(PathBuf, Vec<PathBuf>)>,
 }
+impl Aberto {
+    /// A pasta provisória inteira. O caminho de cada áudio dentro dela é sempre o mesmo para o mesmo zip.
+    pub fn casa(&self) -> &Path {
+        &self.casa
+    }
+}
 impl Drop for Aberto {
     fn drop(&mut self) {
         apaga(&self.casa);

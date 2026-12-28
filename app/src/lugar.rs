@@ -1,12 +1,14 @@
 //! Onde as músicas moram: na pasta do programa ou em outro disco, como um HD externo. Uma cópia só, nunca duas.
 //! Os ajustes e os repertórios continuam sempre no computador.
 
-use crate::biblioteca::{grava, lixeira, so_resto, Ficha, PROVISORIA, R};
+use crate::biblioteca::{grava, lixeira, so_resto, PROVISORIA, R};
+use crate::fonte::na_nuvem;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const SEM_HD: &str = "O HD das músicas não está ligado. Ligue e espere alguns segundos.";
@@ -329,25 +331,16 @@ fn copia(de: &Path, para: &Path, total: u64, andou: &mut dyn FnMut(u64) -> bool)
 }
 
 /// O caminho dentro do disco, sem a letra ou o ponto onde ele foi ligado.
-fn no_disco(p: &Path) -> Option<PathBuf> {
+pub fn no_disco(p: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     return Some(p.components().filter(|c| !matches!(c, Component::Prefix(_) | Component::RootDir)).collect());
     #[cfg(not(windows))]
     return [("/run/media", 2), ("/media", 2), ("/mnt", 1)].iter().find_map(|(b, n)| p.strip_prefix(b).ok().map(|r| r.components().skip(*n).collect()));
 }
 
-/// Pasta que o Google Drive, o OneDrive e parecidos mandam para a internet.
-fn na_nuvem(p: &Path) -> bool {
-    p.components().any(|c| {
-        let Component::Normal(n) = c else { return false };
-        let n = n.to_string_lossy().to_lowercase();
-        ["meu drive", "my drive", "google drive", "googledrive", "onedrive", "dropbox", "icloud", "drives compartilhados", "shared drives"].iter().any(|x| n.starts_with(x))
-    })
-}
-
 /// O HD está no USB, mas ninguém o abriu: o notebook escondido não tem quem clique nele.
 #[cfg(target_os = "linux")]
-fn monta(p: &Path) {
+pub fn monta(p: &Path) {
     let Some(nome) = ["/run/media", "/media"].iter().find_map(|b| p.strip_prefix(b).ok()).and_then(|r| r.components().nth(1)) else { return };
     let nome: String = nome.as_os_str().to_string_lossy().chars().map(|c| if c.is_alphanumeric() || "#+-.:=@_".contains(c) { c.to_string() } else { c.to_string().bytes().map(|b| format!("\\x{b:02x}")).collect() }).collect();
     for tipo in ["by-label", "by-uuid"] {
@@ -357,46 +350,6 @@ fn monta(p: &Path) {
             return;
         }
     }
-}
-
-/// De onde veio uma música que acabou de entrar. Depois de importada, o programa não usa mais esses arquivos.
-#[derive(Clone)]
-pub struct Original {
-    pub id: String,
-    pub nome: String,
-    pub arqs: Vec<PathBuf>,
-}
-
-fn mesmo_disco(a: &Path, b: &Path) -> bool {
-    #[cfg(windows)]
-    return a.components().next().zip(b.components().next()).is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()));
-    #[cfg(not(windows))]
-    return {
-        use std::os::unix::fs::MetadataExt;
-        a.metadata().is_ok_and(|a| b.metadata().is_ok_and(|b| a.dev() == b.dev()))
-    };
-}
-
-/// Só oferece tirar o que ocupa lugar à toa: o que está no pendrive ou na nuvem é a cópia de segurança da pessoa.
-pub fn sobram(v: &[Original], raiz: &Path, casa: &Path) -> Vec<(Original, u64)> {
-    let mut vistos = HashSet::new();
-    let serve = |p: &PathBuf| p.is_file() && !na_nuvem(p) && ![raiz, casa].iter().any(|c| p.starts_with(c)) && (mesmo_disco(p, raiz) || mesmo_disco(p, casa));
-    v.iter()
-        .filter_map(|o| {
-            let arqs: Vec<PathBuf> = o.arqs.iter().filter(|p| serve(p) && vistos.insert(p.to_path_buf())).cloned().collect();
-            let bytes = arqs.iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
-            (!arqs.is_empty()).then(|| (Original { arqs, ..o.clone() }, bytes))
-        })
-        .collect()
-}
-
-/// A música está inteira no programa? Sem essa certeza o original não sai.
-pub fn inteira(pasta: &Path, f: &Ficha) -> bool {
-    !f.faixas.is_empty() && f.faixas.iter().all(|x| pasta.join(&x.arq).metadata().is_ok_and(|m| m.len() == x.quadros as u64 * x.canais.max(1) as u64 * 2))
-}
-/// Manda os originais para a Lixeira. O resto da pasta (projeto, capa, PDF) fica.
-pub fn descarta(o: &Original) -> R<()> {
-    o.arqs.iter().filter(|p| p.is_file()).try_for_each(|p| lixeira(p))
 }
 
 #[cfg(test)]

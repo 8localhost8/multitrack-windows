@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "multitrack"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -2232,6 +2232,7 @@ dependencies = [
  "flate2",
  "if-addrs",
  "include_dir",
+ "libc",
  "libloading",
  "memmap2",
  "pdf-extract",

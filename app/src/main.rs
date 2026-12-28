@@ -9,6 +9,7 @@ mod escuta;
 mod explorador;
 mod fala;
 mod folha;
+mod fonte;
 mod holy;
 mod lugar;
 mod motor;
@@ -86,8 +87,16 @@ struct App {
     instalando: AtomicBool,
     /// o HD das músicas não está ligado
     sem_hd: AtomicBool,
-    /// de onde vieram as músicas que acabaram de entrar, até a pessoa dizer o que fazer com os arquivos
-    originais: Mutex<Vec<lugar::Original>>,
+    /// quem faz ou apaga áudios prontos. Sempre antes de `disco`.
+    fazendo: Mutex<()>,
+    /// quantos esperam por `fazendo` com alguém olhando: o trabalho de fundo sai da frente
+    com_pressa: AtomicI64,
+    /// músicas dos repertórios com data: "pronta", "fila", "preparando" ou o que deu errado
+    agenda: Mutex<std::collections::BTreeMap<String, String>>,
+    /// mudou alguma coisa que a agenda precisa olhar de novo
+    olha_agenda: AtomicBool,
+    /// músicas antigas cujos áudios apareceram na última procura
+    achadas: Mutex<Vec<biblioteca::Achada>>,
     holy: Arc<holy::Holy>,
 }
 
@@ -165,7 +174,7 @@ impl App {
         compacto::limpa(&bib.raiz);
         let pasta = pasta::guardada(&bib.raiz.join("cifras")).map(Arc::new);
         let sem_hd = AtomicBool::new(bib.casa.agora().is_err());
-        let a = App { sem_hd, originais: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default() };
+        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default() };
         Ok((a, motor, lx))
     }
     fn vez(&self) -> R<Vez> {
@@ -173,6 +182,13 @@ impl App {
             return Err("Espere terminar o que já está em andamento".into());
         }
         Ok(Vez(self.importando.clone(), self.progresso.clone()))
+    }
+    /// Passa na frente do trabalho de fundo, que larga a faixa que estava fazendo.
+    fn faz_ja(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.com_pressa.fetch_add(1, Relaxed);
+        let g = self.fazendo.lock().unwrap_or_else(|e| e.into_inner());
+        self.com_pressa.fetch_sub(1, Relaxed);
+        g
     }
     fn lugares(&self) -> explorador::Lugares {
         self.lugares.lock().unwrap().clone()
@@ -334,7 +350,7 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "cifraV": aberta.as_ref().map(|x| x.2), "importou": *a.importou.lock().unwrap(), "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
-        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "semHD": a.sem_hd.load(Relaxed)
+        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "agenda": *a.agenda.lock().unwrap(), "semHD": a.sem_hd.load(Relaxed)
     })
 }
 
@@ -477,6 +493,10 @@ fn refaz(a: &App, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) -> R<()>
     };
     let mut n = antes.clone();
     mexe(&mut n)?;
+    let _f = a.faz_ja();
+    if a.bib.vai_direto(id) && !a.bib.falta(&n, true)?.0.is_empty() {
+        a.bib.direto.lock().unwrap().remove(id); // tom novo não toca direto do HD
+    }
     let r = a.bib.prepara_tom(&n, &|m| *a.progresso.lock().unwrap() = m);
     a.progresso.lock().unwrap().clear();
     r?;
@@ -503,6 +523,7 @@ fn refaz(a: &App, id: &str, manter: bool, mexe: impl FnOnce(&mut Ficha) -> R<()>
     drop(play);
     drop(sinal); // antes de soltar `aberta`: quem esperava já pode salvar
     drop(g);
+    a.olha_agenda.store(true, Relaxed);
     Ok(a.vista(&n))
 }
 
@@ -536,13 +557,55 @@ fn parada(a: &App) -> R<()> {
 fn abre(a: &App, id: &str) -> R<Value> {
     abre_se(a, id, None)
 }
-/// `antes`: só troca se a música aberta ainda for essa. Para quando é o programa que troca sozinho.
+fn nuvem(f: &Ficha) -> bool {
+    f.faixas.iter().any(|x| x.origem.as_ref().is_some_and(|o| fonte::na_nuvem(&o.arq)))
+}
+/// O que falta para tocar sem depender de HD externo nem fazer esperar: quem decide é a tela, antes de abrir.
+fn abre_ve(a: &App, id: &str) -> R<Value> {
+    let f = a.bib.ficha(id)?;
+    let (falta, bytes) = a.bib.falta(&f, false)?;
+    if falta.is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(json!({"nome": f.nome, "bytes": bytes, "direto": a.bib.falta(&f, true)?.0.is_empty(), "nuvem": nuvem(&f)}))
+}
+/// Copia a música para o computador, mesmo com outra tocando. Fica até o fim do dia.
+fn copia(a: &App, id: &str) -> R<Value> {
+    let _um = a.vez()?;
+    a.cancela.store(false, Relaxed);
+    let _f = a.faz_ja();
+    let f = a.bib.ficha(id)?;
+    a.bib.prepara(&f, false, usize::MAX, &|| !a.cancela.load(Relaxed), &|m| *a.progresso.lock().unwrap() = m)?;
+    a.bib.fica_ate(id, &fonte::dia(0));
+    Ok(Value::Null)
+}
+/// Onde estão os áudios de uma música, para o lápis dela.
+fn onde(a: &App, id: &str) -> R<Value> {
+    let f = a.bib.ficha(id)?;
+    let mut v: Vec<String> = vec![];
+    for o in f.faixas.iter().filter_map(|x| x.origem.as_ref()) {
+        let p = if o.dentro.is_some() { Some(o.arq.as_path()) } else { o.arq.parent() };
+        let p = p.map_or(String::new(), |p| p.to_string_lossy().into());
+        if !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    let falta = f.faixas.iter().filter_map(|x| x.origem.as_ref()?.acha().err()).next();
+    Ok(json!({"pastas": v, "falta": falta, "antiga": biblioteca::antiga(&f), "nuvem": nuvem(&f), "longe": f.faixas.iter().any(|x| x.origem.as_ref().is_some_and(|o| fonte::longe(&o.arq)))}))
+}
+/// Sem cópia pronta, toca direto do HD se der: quem quis copiar já passou por `copia`.
 fn abre_se(a: &App, id: &str, antes: Option<Option<&str>>) -> R<Value> {
     let ini = Instant::now();
     if a.tocou_desde(&*a.play.lock().unwrap(), ini) {
         return Err("Pare a música antes de trocar".into());
     }
+    let _f = a.faz_ja();
     let mut f = a.bib.ficha(id)?;
+    let direto = !a.bib.falta(&f, false)?.0.is_empty() && a.bib.falta(&f, true)?.0.is_empty();
+    {
+        let mut d = a.bib.direto.lock().unwrap();
+        if direto { d.insert(id.into()) } else { d.remove(id) };
+    }
     let r = a.bib.prepara_tom(&f, &|m| *a.progresso.lock().unwrap() = m);
     a.progresso.lock().unwrap().clear();
     r?;
@@ -567,10 +630,146 @@ fn abre_se(a: &App, id: &str, antes: Option<Option<&str>>) -> R<Value> {
     *g = Some((f.clone(), faixas));
     drop((play, g, d));
     a.solos.lock().unwrap().clear();
+    a.olha_agenda.store(true, Relaxed);
     Ok(a.vista(&f))
 }
 
-/// Tira a música do programa e de todos os repertórios.
+/// Meio-dia a mais: o culto que passa da meia-noite não perde as músicas no meio.
+const FOLGA_DO_DIA: i64 = 12;
+/// As músicas dos repertórios com data de hoje em diante, a data mais perto primeiro.
+fn agendadas(a: &App) -> Vec<String> {
+    let (r, hoje) = (a.repertorios(), fonte::dia(FOLGA_DO_DIA));
+    let mut v: Vec<(&str, &Value)> = r["listas"].as_array().into_iter().flatten().filter_map(|l| Some((l["data"].as_str().filter(|d| *d >= hoje.as_str())?, &l["ids"]))).collect();
+    v.sort_by_key(|x| x.0);
+    let mut ids: Vec<String> = vec![];
+    for i in v.iter().flat_map(|x| x.1.as_array().into_iter().flatten()).filter_map(|x| x.as_str()) {
+        if !ids.iter().any(|x| x == i) {
+            ids.push(i.into());
+        }
+    }
+    ids
+}
+/// Um passo do trabalho de fundo: apaga o que venceu e deixa pronta uma faixa das músicas com data.
+/// Devolve se vale continuar logo.
+fn cuida_da_agenda(a: &App, olhou: &mut Option<Instant>) -> bool {
+    let calmo = || !a.painel.tocando.load(Relaxed) && a.com_pressa.load(Relaxed) == 0;
+    if !calmo() || a.importando.load(Relaxed) || a.sem_hd.load(Relaxed) {
+        return false;
+    }
+    let ids = agendadas(a);
+    let Ok(_f) = a.fazendo.try_lock() else { return false };
+    let de_novo = a.olha_agenda.swap(false, Relaxed);
+    if de_novo || olhou.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+        *olhou = Some(Instant::now());
+        let mut ficam: std::collections::HashSet<String> = ids.iter().cloned().collect();
+        ficam.extend(a.aberta.lock().unwrap().as_ref().map(|x| x.0.id.clone()));
+        a.bib.varre(&ficam, &fonte::dia(FOLGA_DO_DIA));
+        let mut g = a.agenda.lock().unwrap();
+        g.retain(|i, e| ids.contains(i) && (e == "pronta" && !de_novo));
+        for i in &ids {
+            g.entry(i.clone()).or_insert("fila".into());
+        }
+    }
+    let Some(id) = ids.iter().find(|i| a.agenda.lock().unwrap().get(*i).is_some_and(|e| e == "fila" || e == "preparando")) else { return false };
+    let poe = |t: &str| drop(a.agenda.lock().unwrap().insert(id.clone(), t.into()));
+    let r = a.bib.ficha(id).and_then(|f| {
+        if !a.bib.falta(&f, false)?.0.is_empty() {
+            poe("preparando");
+        }
+        a.bib.prepara(&f, false, 1, &calmo, &|_| {})
+    });
+    match r {
+        Ok(0) => poe("pronta"),
+        Ok(_) => {}
+        Err(m) if m == biblioteca::PAREI => return false,
+        Err(m) => poe(&m),
+    }
+    true
+}
+/// Tocava direto do HD e ele saiu: com a música parada, fecha antes que alguém aperte play.
+fn olha_direta(a: &App) {
+    let Some(f) = a.aberta.lock().unwrap().as_ref().map(|x| x.0.clone()).filter(|f| a.bib.vai_direto(&f.id)) else { return };
+    let sumiu = || a.bib.falta(&f, true).is_err();
+    if !sumiu() || { std::thread::sleep(Duration::from_millis(300)); !sumiu() } {
+        return;
+    }
+    let mut g = a.aberta.lock().unwrap();
+    let play = a.play.lock().unwrap();
+    if g.as_ref().is_some_and(|x| x.0.id == f.id) && !a.tocou_desde(&play, Instant::now()) && solta(a, &mut g).is_ok() {
+        drop((play, g));
+        a.avisa_telas("");
+    }
+}
+
+/// Aponta a música para os áudios que estão em `pasta`. Na antiga, confere o som e só então apaga a cópia do programa.
+fn religa(a: &App, id: &str, pasta: &Path) -> R<u64> {
+    let segue = || {
+        while a.painel.tocando.load(Relaxed) && !a.cancela.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        !a.cancela.load(Relaxed)
+    };
+    let f = a.bib.ficha(id)?;
+    let v = a.bib.liga(&f, pasta, &segue, &|m| *a.progresso.lock().unwrap() = m)?;
+    a.bib.ondas(&f).ok(); // o desenho sai do áudio que vai embora
+    let _f = a.faz_ja();
+    let d = a.disco.lock().unwrap();
+    let mut g = a.aberta.lock().unwrap();
+    let aberta = g.as_ref().is_some_and(|x| x.0.id == id);
+    if aberta {
+        let play = a.play.lock().unwrap();
+        if a.tocou_desde(&play, Instant::now()) {
+            return Err(TOCANDO.into());
+        }
+        solta(a, &mut g)?;
+    }
+    let mut n = a.bib.ficha(id)?;
+    for x in n.faixas.iter_mut() {
+        if let Some((_, o)) = v.iter().find(|y| y.0 == x.arq) {
+            x.origem = Some(o.clone());
+        }
+    }
+    a.bib.salva(&n)?;
+    drop((g, d));
+    let bytes = a.bib.tira_velhas(&n);
+    drop(_f);
+    a.olha_agenda.store(true, Relaxed);
+    if aberta {
+        let _ = abre_sozinho(a, id, None);
+    }
+    Ok(bytes)
+}
+fn antigas_procura(a: &App) -> R<Value> {
+    let _um = a.vez()?;
+    a.cancela.store(false, Relaxed);
+    *a.progresso.lock().unwrap() = "Procurando os áudios...".into();
+    let onde: Vec<PathBuf> = a.lugares().todos().into_iter().map(|l| l.caminho).collect();
+    let v = a.bib.acha_antigas(&onde, &|| !a.cancela.load(Relaxed), &|m| *a.progresso.lock().unwrap() = m);
+    let r = json!({"achadas": v, "total": a.bib.todas().iter().filter(|f| biblioteca::antiga(f)).count()});
+    *a.achadas.lock().unwrap() = v;
+    Ok(r)
+}
+fn antigas_troca(a: &App, ids: Vec<String>) -> R<Value> {
+    let _um = a.vez()?;
+    a.cancela.store(false, Relaxed);
+    // só o que a procura achou: ninguém manda uma pasta qualquer por aqui
+    let v: Vec<_> = a.achadas.lock().unwrap().iter().filter(|x| ids.contains(&x.id)).cloned().collect();
+    if v.is_empty() {
+        return Err("Procure os áudios de novo".into());
+    }
+    let (mut bytes, mut n, mut erros) = (0, 0, vec![]);
+    for x in v {
+        match religa(a, &x.id, &x.pasta) {
+            Ok(b) => (bytes, n) = (bytes + b, n + 1),
+            Err(m) => erros.push(format!("{}: {m}", x.nome)),
+        }
+        if a.cancela.load(Relaxed) {
+            break;
+        }
+    }
+    Ok(json!({"bytes": bytes, "n": n, "erros": erros}))
+}
+
 /// Fecha a música aberta. Quem chama já conferiu que nada está tocando.
 fn solta(a: &App, g: &mut Option<(Ficha, Arc<Vec<Faixa>>)>) -> R<()> {
     a.manda(Cmd::Solta)?;
@@ -585,7 +784,8 @@ fn solta(a: &App, g: &mut Option<(Ficha, Arc<Vec<Faixa>>)>) -> R<()> {
 fn lugar_info(a: &App) -> Value {
     let casa = a.bib.casa.agora();
     let (bytes, livre) = casa.as_ref().map_or((0, None), |p| lugar::espaco(p));
-    json!({"pasta": a.bib.casa.escolhida().to_string_lossy(), "fora": a.bib.casa.fora(), "ligado": casa.is_ok(), "bytes": bytes, "livre": livre})
+    let (prontas, antigas, antigas_bytes) = a.bib.pesos();
+    json!({"prontas": prontas, "antigas": antigas, "antigasBytes": antigas_bytes, "pasta": a.bib.casa.escolhida().to_string_lossy(), "fora": a.bib.casa.fora(), "ligado": casa.is_ok(), "bytes": bytes, "livre": livre})
 }
 
 /// Leva todas as músicas para outra pasta ou disco. Sem `para`, de volta para a pasta do programa.
@@ -672,26 +872,7 @@ fn olha_hd(a: &App) {
     a.avisa_telas("");
 }
 
-fn sobram(a: &App) -> Vec<(lugar::Original, u64)> {
-    let Ok(casa) = a.bib.casa.agora() else { return vec![] };
-    let v = a.originais.lock().unwrap().clone();
-    lugar::sobram(&v, &a.bib.raiz, &casa)
-}
-/// Manda para a Lixeira os áudios de onde as músicas vieram, só os que o próprio programa importou agora há pouco.
-fn apaga_originais(a: &App) -> R<Value> {
-    let _um = a.vez()?;
-    let (mut bytes, mut erros) = (0, vec![]);
-    for (o, b) in sobram(a) {
-        let certa = a.bib.ficha(&o.id).and_then(|f| Ok(lugar::inteira(&a.bib.pasta(&o.id)?, &f)));
-        match if certa == Ok(true) { lugar::descarta(&o) } else { Err("a música não está inteira no programa, então deixei os originais".into()) } {
-            Ok(()) => bytes += b,
-            Err(m) => erros.push(format!("{}: {m}", o.nome)),
-        }
-    }
-    a.originais.lock().unwrap().clear();
-    if erros.is_empty() { Ok(json!({"bytes": bytes})) } else { Err(erros.join(". ")) }
-}
-
+/// Tira a música do programa e de todos os repertórios.
 fn apaga(a: &App, id: &str) -> R<()> {
     let _um = a.vez()?;
     {
@@ -705,6 +886,10 @@ fn apaga(a: &App, id: &str) -> R<()> {
         }
     }
     a.bib.apaga(id)?;
+    {
+        let _f = a.faz_ja();
+        let _ = std::fs::remove_dir_all(a.bib.prontas(id));
+    }
     let _r = a.reps.lock().unwrap();
     let mut rep = a.le("repertorios.json");
     let (mut mudou, mut onde) = (false, vec![]);
@@ -862,13 +1047,10 @@ fn importa(a: &App, caminhos: Vec<String>) -> R<Value> {
                 return Err(TOCANDO.to_string());
             }
             let z = abre_zip(a, c)?;
-            let mut novas = vec![];
             for (p, arqs) in &z.musicas {
-                let f = a.bib.importa_uma(p, arqs.clone(), &aviso)?;
+                let f = a.bib.importa_uma(p, arqs.clone(), Some((c, &z)), &aviso)?;
                 v.push(resumo(&sugere(a, &f)));
-                novas.push(lugar::Original { id: f.id, nome: f.nome, arqs: vec![c.clone()] });
             }
-            a.originais.lock().unwrap().extend(novas); // só com todas dentro o zip sobra
         } else {
             let mut achadas = vec![];
             biblioteca::procura(c, 3, true, usize::MAX, &mut achadas);
@@ -876,9 +1058,8 @@ fn importa(a: &App, caminhos: Vec<String>) -> R<Value> {
                 return Err("Não achei arquivos de áudio nessa pasta".into());
             }
             for (p, arqs) in achadas {
-                let f = a.bib.importa_uma(&p, arqs.clone(), &aviso)?;
+                let f = a.bib.importa_uma(&p, arqs, None, &aviso)?;
                 v.push(resumo(&sugere(a, &f)));
-                a.originais.lock().unwrap().push(lugar::Original { id: f.id, nome: f.nome, arqs });
             }
         }
         Ok(())
@@ -912,11 +1093,9 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
     let a = a.clone();
     std::thread::spawn(move || {
         let (mut nomes, mut erros) = (vec![], vec![]);
-        // zip, quantas músicas faltam entrar dele e as que já entraram
-        let mut zips: Vec<(PathBuf, usize, Vec<(String, String)>)> = vec![];
-        let mut fila: std::collections::VecDeque<_> = v.into_iter().map(|(p, arqs)| (p, arqs, None)).collect();
-        // `_z` segura a pasta provisória do zip até a última música dele entrar
-        while let Some((p, arqs, _z)) = fila.pop_front() {
+        let mut fila: std::collections::VecDeque<(PathBuf, Vec<PathBuf>, Option<(PathBuf, Arc<compacto::Aberto>)>)> = v.into_iter().map(|(p, arqs)| (p, arqs, None)).collect();
+        // `z` segura a pasta provisória do zip até a última música dele entrar
+        while let Some((p, arqs, z)) = fila.pop_front() {
             // o som vem primeiro: não disputa o processador com a música que toca
             while a.painel.tocando.load(Relaxed) && !a.cancela.load(Relaxed) {
                 *a.progresso.lock().unwrap() = "Esperando a música parar".into();
@@ -930,11 +1109,10 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
             if compacto::e_zip(&p) && arqs.is_empty() {
                 match abre_zip(&a, &p) {
                     Ok(z) => {
-                        let z = Arc::new(z);
+                        let (zip, z) = (p, Arc::new(z));
                         for (p, arqs) in z.musicas.iter().rev() {
-                            fila.push_front((p.clone(), arqs.clone(), Some((z.clone(), zips.len()))));
+                            fila.push_front((p.clone(), arqs.clone(), Some((zip.clone(), z.clone()))));
                         }
-                        zips.push((p, z.musicas.len(), vec![]));
                     }
                     Err(m) => {
                         erros.push(m);
@@ -946,22 +1124,10 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
                 continue;
             }
             // um áudio estragado não pode derrubar a importação calada
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.bib.importa_uma(&p, arqs.clone(), &|m| *a.progresso.lock().unwrap() = m)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.bib.importa_uma(&p, arqs, z.as_ref().map(|z| (z.0.as_path(), &*z.1)), &|m| *a.progresso.lock().unwrap() = m)));
             match r.unwrap_or(Err("não consegui ler os áudios".into())) {
                 Ok(f) => {
                     sugere(&a, &f);
-                    let mut o = a.originais.lock().unwrap();
-                    match _z.as_ref().map(|z| &mut zips[z.1]) {
-                        None => o.push(lugar::Original { id: f.id.clone(), nome: f.nome.clone(), arqs }),
-                        Some((zip, falta, novas)) => {
-                            *falta -= 1;
-                            novas.push((f.id.clone(), f.nome.clone()));
-                            if *falta == 0 {
-                                o.extend(novas.drain(..).map(|(id, nome)| lugar::Original { id, nome, arqs: vec![zip.clone()] }));
-                            }
-                        }
-                    }
-                    drop(o);
                     if let Some(Err(m)) = lista.as_ref().map(|l| poe_no_repertorio(&a, l, &f.id)) {
                         erros.push(format!("{}: {m}", f.nome));
                     }
@@ -1016,6 +1182,14 @@ fn salva_repertorios(a: &App, mut v: Value, base: Option<u64>, local: bool) -> R
             None => drop(v.as_object_mut().map(|o| o.remove("deTodas"))),
         }
     }
+    for l in v["listas"].as_array_mut().into_iter().flatten() {
+        // só uma data de verdade: é ela que decide o que se apaga
+        let certa = l["data"].as_str().is_some_and(|d| d.len() == 10 && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }));
+        if !certa {
+            l.as_object_mut().map(|o| o.remove("data"));
+        }
+    }
+    a.olha_agenda.store(true, Relaxed);
     a.grava_repertorios(v).map(|n| json!({"versao": n}))
 }
 
@@ -1486,9 +1660,9 @@ const SO_AQUI: [&str; 2] = ["fecha", "config_grava"];
 const DEFEITO: &str = "Algo deu errado no computador. Tente de novo.";
 const TOCANDO: &str = "Pare a música antes de fazer isso";
 /// Pesados demais para dividir o processador com o som.
-const PARADO: [&str; 9] = ["lugar_muda", "apaga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
+const PARADO: [&str; 12] = ["religa", "antigas_procura", "antigas_troca", "lugar_muda", "apaga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
 /// Demoram: o resultado fica em `estado.feito` para quem perdeu a conexão no meio.
-const DEMORAM: [&str; 10] = ["lugar_muda", "soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
+const DEMORAM: [&str; 14] = ["copia", "religa", "antigas_procura", "antigas_troca", "lugar_muda", "soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
 
 fn anota_feito(a: &App, c: &str, id: &str, r: &R<Value>) {
     let mut g = a.feito.lock().unwrap();
@@ -1531,7 +1705,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "religa" | "antigas_troca") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -1594,14 +1768,18 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             };
             muda_lugar(a, p)
         }
-        "originais" => {
-            let v = sobram(a);
-            Ok(json!({"nomes": v.iter().map(|x| &x.0.nome).collect::<Vec<_>>(), "bytes": v.iter().map(|x| x.1).sum::<u64>(), "pasta": v.first().and_then(|x| x.0.arqs[0].parent()).map(|p| p.to_string_lossy())}))
+        "religa" => {
+            a.livre(eu)?;
+            let c: String = le(&v, "caminho")?;
+            let p = if local { a.nomes_certos(vec![c])?.remove(0) } else { explorador::confere(&a.leituras, &a.lugares(), &c)? };
+            let _um = a.vez()?;
+            a.cancela.store(false, Relaxed);
+            religa(a, &id_pedido, &p).map(|b| json!({"bytes": b}))
         }
-        "originais_apaga" => apaga_originais(a),
-        "originais_guarda" => {
-            a.originais.lock().unwrap().clear();
-            Ok(Value::Null)
+        "antigas_procura" => antigas_procura(a),
+        "antigas_troca" => {
+            a.livre(eu)?;
+            antigas_troca(a, le(&v, "ids")?)
         }
         "cancela_importa" => {
             a.cancela.store(true, Relaxed);
@@ -1709,6 +1887,12 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             apaga(a, &le::<String>(&v, "id")?).map(|_| Value::Null)
         }
         "apaga_desfaz" => desapaga(a, &id_pedido),
+        "abre_ve" => abre_ve(a, &id_pedido),
+        "copia" => {
+            a.livre(eu)?;
+            copia(a, &id_pedido)
+        }
+        "onde" => onde(a, &id_pedido),
         "abre" => {
             a.livre(eu)?;
             let r = abre(a, &id_pedido)?;
@@ -2067,8 +2251,17 @@ fn main() {
             });
             som::vigia(motor, painel, ctl, lx);
             let a = app.state::<Arc<App>>().inner().clone();
+            let b = a.clone();
+            std::thread::spawn(move || {
+                let mut olhou = None;
+                loop {
+                    let mais = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cuida_da_agenda(&b, &mut olhou))).unwrap_or(false);
+                    std::thread::sleep(Duration::from_millis(if mais { 50 } else { 1500 }));
+                }
+            });
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(2));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| olha_direta(&a)));
                 if a.bib.casa.fora() {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| olha_hd(&a)));
                 }
@@ -2127,6 +2320,195 @@ mod teste {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("a importação não acabou");
+    }
+
+    fn pesados(p: &Path) -> Vec<String> {
+        let mut v = vec![];
+        for x in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            if x.path().is_dir() { v.extend(pesados(&x.path())) } else if x.path().extension().is_some_and(|e| e == "pcm") { v.push(x.path().display().to_string()) }
+        }
+        v
+    }
+    /// Deixa a música como a 1.2.0 deixava: com o áudio guardado no programa.
+    fn vira_antiga(a: &App, id: &str) -> Ficha {
+        let mut f = a.bib.ficha(id).unwrap();
+        let casa = a.bib.pasta(id).unwrap();
+        for x in f.faixas.iter_mut() {
+            let (ch, d) = biblioteca::decodifica(&x.origem.take().unwrap().arq).unwrap();
+            assert_eq!(ch, x.canais);
+            std::fs::write(casa.join(&x.arq), d.iter().flat_map(|v| biblioteca::quantiza(*v)).collect::<Vec<u8>>()).unwrap();
+        }
+        f.tom = "Ab".into();
+        a.bib.salva(&f).unwrap();
+        let _ = std::fs::remove_file(casa.join("ondas.json"));
+        f
+    }
+    /// Sem o motor rodando ninguém solta os áudios: a ordem de carregar sai da fila aqui.
+    fn esvazia(a: &App) {
+        let (tx, _) = rtrb::RingBuffer::new(256);
+        *a.tx.lock().unwrap() = tx;
+    }
+    fn agenda_toda(a: &App) {
+        let mut olhou = None;
+        for _ in 0..50 {
+            if !cuida_da_agenda(a, &mut olhou) {
+                return;
+            }
+        }
+        panic!("a agenda não acaba");
+    }
+    #[test]
+    fn toca_do_lugar_original_sem_copia() {
+        let (c, a, _m) = app("original");
+        let p = c.0.join("lugar/Perto");
+        std::fs::create_dir_all(&p).unwrap();
+        crate::fonte::teste::wav(&p.join("Baixo.wav"), 44100, 2, 16, &vec![0.2; 44100 * 4]);
+        som(&p.join("Voz.wav"));
+        let antes: Vec<_> = ["Baixo.wav", "Voz.wav"].iter().map(|n| std::fs::read(p.join(n)).unwrap()).collect();
+        let id = pc(&a, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        assert!(pesados(&a.bib.raiz).is_empty(), "sobrou áudio no programa: {:?}", pesados(&a.bib.raiz));
+        assert!(web(&a, "abre_ve", json!({"id": id})).unwrap().is_null());
+        web(&a, "abre", json!({"id": id})).unwrap();
+        web(&a, "ondas", json!({"id": id})).unwrap();
+        assert!(pesados(&a.bib.raiz).is_empty());
+        // tom mudado precisa de áudio pronto; de volta ao original, ele sai
+        web(&a, "tom", json!({"id": id, "semis": 2})).unwrap();
+        assert_eq!(pesados(&a.bib.raiz).len(), 2);
+        web(&a, "tom", json!({"id": id, "semis": 0})).unwrap();
+        let outra = cria(&a, "Outra");
+        web(&a, "abre", json!({"id": outra})).unwrap();
+        cuida_da_agenda(&a, &mut None);
+        assert!(pesados(&a.bib.raiz).is_empty(), "{:?}", pesados(&a.bib.raiz));
+        // apagar a música não encosta no original
+        web(&a, "apaga", json!({"id": id})).unwrap();
+        for (n, b) in ["Baixo.wav", "Voz.wav"].iter().zip(&antes) {
+            assert!(std::fs::read(p.join(n)).unwrap() == *b, "mexeu no original {n}");
+        }
+    }
+    #[test]
+    fn hd_externo_copia_ate_o_dia() {
+        let (c, a, _m) = app("agenda");
+        let hd = c.0.join("lugar/hd externo");
+        let mut ids = vec![];
+        for n in ["Um", "Dois"] {
+            std::fs::create_dir_all(hd.join(n)).unwrap();
+            som(&hd.join(n).join("Baixo.wav"));
+            som(&hd.join(n).join("Voz.wav"));
+            ids.push(pc(&a, "importa", json!({"caminhos": [hd.join(n)]})).unwrap()[0]["id"].as_str().unwrap().to_string());
+        }
+        let limpa = || drop(std::fs::remove_dir_all(a.bib.raiz.join("prontas")));
+        limpa();
+        // fora do plano: a tela pergunta. Direto não copia nada
+        let v = web(&a, "abre_ve", json!({"id": ids[0]})).unwrap();
+        assert!(v["direto"] == true && v["bytes"].as_u64() == Some(192000), "{v}");
+        web(&a, "abre", json!({"id": ids[0]})).unwrap();
+        assert!(a.bib.vai_direto(&ids[0]) && pesados(&a.bib.raiz).is_empty());
+        // copiar na hora fica até o fim do dia
+        web(&a, "copia", json!({"id": ids[1]})).unwrap();
+        assert!(web(&a, "abre_ve", json!({"id": ids[1]})).unwrap().is_null());
+        web(&a, "abre", json!({"id": ids[1]})).unwrap();
+        assert!(!a.bib.vai_direto(&ids[1]));
+        web(&a, "abre", json!({"id": ids[0]})).unwrap();
+        cuida_da_agenda(&a, &mut None);
+        assert_eq!(pesados(&a.bib.raiz).len(), 2);
+        a.bib.fica_ate(&ids[1], "2020-01-01");
+        cuida_da_agenda(&a, &mut None);
+        assert!(pesados(&a.bib.raiz).is_empty());
+        // com data no repertório, as duas ficam prontas sozinhas
+        let poe = |d: &str| {
+            let r = a.repertorios();
+            pc(&a, "salva_repertorios", json!({"v": {"atual": 0, "listas": [{"nome": "Culto", "ids": ids, "data": d}]}, "base": r["versao"]})).unwrap();
+        };
+        poe("2999-01-30");
+        agenda_toda(&a);
+        assert_eq!(pesados(&a.bib.raiz).len(), 4);
+        assert!(ids.iter().all(|i| a.agenda.lock().unwrap()[i] == "pronta"), "{:?}", a.agenda.lock().unwrap());
+        // o HD saiu: toca igual
+        web(&a, "abre", json!({"id": ids[1]})).unwrap();
+        esvazia(&a);
+        drop(_m);
+        std::fs::rename(&hd, c.0.join("lugar/guardado")).unwrap();
+        for i in &ids {
+            assert!(web(&a, "abre_ve", json!({"id": i})).unwrap().is_null());
+            web(&a, "abre", json!({"id": i})).unwrap();
+        }
+        // o dia passou: as cópias saem, menos a da música aberta
+        poe("2020-01-30");
+        agenda_toda(&a);
+        assert_eq!(pesados(&a.bib.raiz).len(), 2);
+        assert!(a.agenda.lock().unwrap().is_empty());
+        let e = web(&a, "abre", json!({"id": ids[0]})).unwrap_err();
+        assert!(e.contains(fonte::SUMIU), "{e}");
+        // data que não é data não vale
+        poe("9999");
+        assert!(a.repertorios()["listas"][0]["data"].is_null());
+        // sem o HD, a agenda diz por quê, e volta quando ele aparece
+        poe("2999-01-30");
+        agenda_toda(&a);
+        assert!(a.agenda.lock().unwrap()[&ids[0]].contains(fonte::SUMIU));
+        std::fs::rename(c.0.join("lugar/guardado"), &hd).unwrap();
+        agenda_toda(&a);
+        assert_eq!(a.agenda.lock().unwrap()[&ids[0]], "pronta");
+    }
+    #[test]
+    fn direto_do_hd_fecha_se_ele_sai() {
+        let (c, a, _m) = app("saiu");
+        let p = c.0.join("lugar/hd externo/Uma");
+        std::fs::create_dir_all(&p).unwrap();
+        som(&p.join("Voz.wav"));
+        let id = pc(&a, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        std::fs::remove_dir_all(a.bib.raiz.join("prontas")).unwrap();
+        web(&a, "abre", json!({"id": id})).unwrap();
+        olha_direta(&a);
+        assert!(a.aberta.lock().unwrap().is_some());
+        // o arquivo some de verdade só quando o cabo sai; aqui, a ficha passa a apontar para o vazio
+        a.aberta.lock().unwrap().as_mut().unwrap().0.faixas[0].origem.as_mut().unwrap().arq = c.0.join("nada/Voz.wav");
+        olha_direta(&a);
+        assert!(a.aberta.lock().unwrap().is_none());
+    }
+    #[test]
+    fn musica_antiga_troca_so_se_o_som_for_igual() {
+        let (c, a, _m) = app("antigas");
+        let p = c.0.join("lugar/Antiga");
+        std::fs::create_dir_all(&p).unwrap();
+        crate::fonte::teste::wav(&p.join("01 Baixo.wav"), 44100, 1, 24, &(0..88200).map(|i| (i as f32 * 0.03).sin() * 0.4).collect::<Vec<_>>());
+        som(&p.join("02 Voz.wav"));
+        let id = pc(&a, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let f = vira_antiga(&a, &id);
+        let casa = a.bib.pasta(&id).unwrap();
+        web(&a, "abre", json!({"id": id})).unwrap();
+        assert_eq!(a.bib.pesos().1, 1);
+        // outro áudio com o mesmo nome não serve, e nada some
+        let voz = std::fs::read(p.join("02 Voz.wav")).unwrap();
+        let mut outro = voz.clone();
+        let n = outro.len();
+        outro[n - 100] ^= 0x40;
+        outro[n - 99] ^= 0x40;
+        std::fs::write(p.join("02 Voz.wav"), &outro).unwrap();
+        let v = web(&a, "antigas_procura", json!({})).unwrap();
+        assert_eq!(v["achadas"].as_array().unwrap().len(), 1, "{v}");
+        let r = web(&a, "antigas_troca", json!({"ids": [id]})).unwrap();
+        assert!(r["n"] == 0 && r["erros"][0].as_str().unwrap().contains("Voz"), "{r}");
+        assert_eq!(pesados(&casa).len(), 2);
+        // o certo entra, com a música aberta, e as marcas ficam
+        std::fs::write(p.join("02 Voz.wav"), &voz).unwrap();
+        let r = web(&a, "antigas_troca", json!({"ids": [id]})).unwrap();
+        assert!(r["n"] == 1 && r["bytes"].as_u64() == Some(288_000), "{r}");
+        assert!(pesados(&a.bib.raiz).is_empty());
+        let n = a.bib.ficha(&id).unwrap();
+        assert!(!biblioteca::antiga(&n) && n.nome == f.nome && n.tom == "Ab");
+        assert!(a.aberta.lock().unwrap().as_ref().is_some_and(|x| x.0.id == id));
+        // mudou de pasta: mostra onde está
+        web(&a, "abre", json!({"id": cria(&a, "Outra")})).unwrap();
+        esvazia(&a);
+        drop(_m);
+        std::fs::rename(&p, c.0.join("lugar/Nova casa")).unwrap();
+        assert!(web(&a, "abre", json!({"id": id})).is_err());
+        assert!(web(&a, "onde", json!({"id": id})).unwrap()["falta"].is_string());
+        assert!(web(&a, "religa", json!({"id": id, "caminho": c.0.join("lugar/Música 2")})).is_err());
+        assert!(web(&a, "religa", json!({"id": id, "caminho": c.0.join("fora")})).is_err(), "pela rede, só o que o explorador mostra");
+        web(&a, "religa", json!({"id": id, "caminho": c.0.join("lugar/Nova casa")})).unwrap();
+        web(&a, "abre", json!({"id": id})).unwrap();
     }
 
     #[test]
@@ -2440,7 +2822,7 @@ mod teste {
     #[test]
     fn todo_trabalho_demorado_avisa_o_fim() {
         let (_c, a, _m) = app("feito");
-        for (i, c) in DEMORAM.iter().filter(|c| **c != "fala").enumerate() {
+        for (i, c) in DEMORAM.iter().filter(|c| !["fala", "antigas_procura"].contains(c)).enumerate() {
             assert!(web(&a, c, json!({"id": "nada"})).is_err());
             let f = a.feito.lock().unwrap().clone().unwrap();
             assert_eq!((f["c"].as_str(), f["n"].as_u64(), f["ok"].as_bool()), (Some(*c), Some(i as u64 + 1), Some(false)));
@@ -2571,14 +2953,10 @@ mod teste {
         let (c, a, _m) = app("lugar");
         som(&c.0.join("lugar/Música 2/01 Baixo.wav"));
         let id = pc(&a, "importa", json!({"caminhos": [c.0.join("lugar/Música 2").to_string_lossy()]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        vira_antiga(&a, &id);
         let outra = cria(&a, "Outra");
         pc(&a, "salva_repertorios", json!({"v": {"atual": 0, "listas": [{"nome": "A", "ids": [id, outra]}]}})).unwrap();
         web(&a, "abre", json!({"id": id})).unwrap();
-        // sem o motor rodando ninguém solta os áudios: a ordem de carregar sai da fila aqui
-        fn esvazia(a: &App) {
-            let (tx, _) = rtrb::RingBuffer::new(256);
-            *a.tx.lock().unwrap() = tx;
-        }
         let antes = conteudo(&a.bib.raiz);
         let hd = c.0.join("lugar");
         let vai = json!({"caminho": hd.to_string_lossy()});
@@ -2682,38 +3060,6 @@ mod teste {
         assert_eq!((b.bib.ficha(&id).unwrap().nome.as_str(), b.bib.todas().len()), ("Nome novo", 3));
         assert!(c.0.join("app2/musicas").join(&id).join("musica.json").exists());
         assert_eq!(a.bib.todas().len(), 3, "o primeiro computador continua reconhecendo o HD");
-    }
-    #[test]
-    fn originais_so_saem_com_a_musica_inteira() {
-        let (c, a, _m) = app("originais");
-        let lixo = c.0.join("lixeira_de_teste");
-        std::fs::create_dir_all(&lixo).unwrap();
-        let (pasta, wav) = (c.0.join("lugar/Música 2"), c.0.join("lugar/Música 2/01 Baixo.wav"));
-        som(&wav);
-        let traz = || pc(&a, "importa", json!({"caminhos": [pasta.to_string_lossy()]})).unwrap()[0]["id"].as_str().unwrap().to_string();
-        let ve = || web(&a, "originais", json!({})).unwrap();
-        assert_eq!(ve()["bytes"], 0);
-        traz();
-        assert_eq!((&ve()["bytes"], ve()["nomes"].as_array().unwrap().len()), (&json!(wav.metadata().unwrap().len()), 1));
-        // "Guardar": não pergunta de novo nem mexe
-        web(&a, "originais_guarda", json!({})).unwrap();
-        assert!(ve()["bytes"] == 0 && wav.exists());
-        // faltando áudio no programa, o original fica
-        let id = traz();
-        std::fs::write(a.bib.pasta(&id).unwrap().join("01.pcm"), b"cortado").unwrap();
-        assert!(web(&a, "originais_apaga", json!({})).unwrap_err().contains("não está inteira"));
-        assert!(wav.exists() && ve()["bytes"] == 0);
-        // inteira: sai só o áudio, e para a Lixeira
-        let id = traz();
-        web(&a, "originais_apaga", json!({})).unwrap();
-        assert!(!wav.exists() && lixo.join("01 Baixo.wav").exists() && pasta.join("letra.txt").exists() && pasta.join("pacote.zip").exists());
-        web(&a, "abre", json!({"id": id})).unwrap();
-        // cópia na nuvem não é oferecida
-        let nuvem = c.0.join("lugar/Meu Drive");
-        std::fs::create_dir_all(&nuvem).unwrap();
-        som(&nuvem.join("a.wav"));
-        pc(&a, "importa", json!({"caminhos": [nuvem.to_string_lossy()]})).unwrap();
-        assert_eq!(ve()["bytes"], 0);
     }
     #[test]
     fn importa_pela_rede() {

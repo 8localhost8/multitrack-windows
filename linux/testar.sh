@@ -26,6 +26,7 @@ limpa() {
   [ -n "$tela" ] && kill "$tela" 2>/dev/null
   chmod -R u+rwX "$t" 2>/dev/null
   if [ -n "${MANTEM:-}" ]; then echo "Pasta do teste: $t"; else rm -rf "$t"; fi
+  [ -n "${hdx:-}" ] && rm -rf "$hdx"
 }
 trap limpa EXIT
 trap 'exit 130' INT TERM
@@ -82,8 +83,10 @@ abre_programa() { # espera a porta por até 30 s; sem porta, devolve erro
 
 # ---------- pastas de mentira, com nomes de um Linux em português
 mkdir -p "$casa"/{.config,.ssh,Documentos,Downloads} "$m"/{"Ação e Graça",.escondida,"Faixa 10","Faixa 2",Muitas,Pequena,Trancada,Onze,Oito} "$fora/segredo" "$pasta"
-cat >"$casa/.config/user-dirs.dirs" <<'FIM'
-XDG_DOWNLOAD_DIR="$HOME/Downloads"
+# a memória do computador faz de HD externo: para o programa, é outro disco
+hdx="$(mktemp -d /dev/shm/multitrack-XXXXXX)"
+sed "s|\$HD|$hdx|" >"$casa/.config/user-dirs.dirs" <<'FIM'
+XDG_DOWNLOAD_DIR="$HD"
 XDG_DOCUMENTS_DIR="$HOME/Documentos"
 XDG_MUSIC_DIR="$HOME/Músicas"
 FIM
@@ -227,7 +230,7 @@ parte "Explorador"
 lista() { pede pastas "$(corpo --arg c "$1" '{caminho: $c}')"; }
 pede pastas; vale "sem pasta padrão, começa nos lugares" '.caminho == "" and .acima == null and (.itens | length > 0) and all(.itens[]; .tipo == "lugar")'
 lista /; vale "\"/\" mostra os lugares" '.caminho == "" and .acima == null and all(.itens[]; .tipo == "lugar")'
-for p in "$casa" "$casa/Documentos" "$casa/Downloads" "$m"; do
+for p in "$casa" "$casa/Documentos" "$hdx" "$m"; do
   vale "lugar: ${p#"$t/"}" --arg p "$p" 'any(.itens[]; .caminho == $p)'
 done
 for p in "/media/${USER:-$(id -un)}"/* "/run/media/${USER:-$(id -un)}"/*; do
@@ -526,6 +529,40 @@ espera=180; pede lugar_muda '{"volta":true}'; espera=30; vale "traz de volta" --
 soma "$pasta/musicas" >"$t/depois.txt"
 if cmp -s "$t/antes.txt" "$t/depois.txt"; then bom "voltaram iguais"; else ruim "voltaram iguais" "$(diff "$t/antes.txt" "$t/depois.txt" | head -5)"; fi
 rm -rf "$hd"
+
+# ---------- o áudio fica onde está
+parte "Sem cópia, e com HD externo"
+prontos() { find "$pasta" -name '*.pcm' | wc -l; }
+espera_ate() { local n="$1"; shift; for _ in $(seq 60); do "$@" && { bom "$n"; return; }; sleep 0.5; done; ruim "$n" "$(find "$pasta" -name '*.pcm'; q .agenda)"; }
+sha256sum "$m/Pequena/Violão.wav" "$m/Ação e Graça"/* >"$t/originais.txt" 2>/dev/null
+mkdir -p "$hdx/Do HD" "$hdx/Outra do HD"; cp "$curto" "$hdx/Do HD/Voz.wav"; cp "$curto" "$hdx/Outra do HD/Voz.wav"
+marca_n; manda "" "$hdx/Do HD"; acaba; vale "importa do HD externo" '.importou.ok'
+marca_n; manda "" "$hdx/Outra do HD"; acaba
+pede inicio; um="$(q '.biblioteca[] | select(.nome == "Do HD") | .id')"; dois="$(q '.biblioteca[] | select(.nome == "Outra do HD") | .id')"
+pede abre "$(corpo --arg i "$pequena" '{id: $i}')"; espera=120; pede veloc "$(corpo --arg i "$pequena" '{id: $i, bpm: 100}')"; espera=30
+pede abre "$(corpo --arg i "$um" '{id: $i}')"; rm -rf "$pasta/prontas"
+pede abre_ve "$(corpo --arg i "$pequena" '{id: $i}')"; vale "música do computador abre sem perguntar" '. == null'
+pede abre_ve "$(corpo --arg i "$um" '{id: $i}')"; vale "música do HD: a tela pergunta" '.direto == true and .bytes > 0'
+pede onde "$(corpo --arg i "$um" '{id: $i}')"; vale "diz onde está o áudio" --arg p "$hdx/Do HD" '.pastas == [$p] and .longe and .falta == null and .antiga == false'
+pede abre "$(corpo --arg i "$um" '{id: $i}')"; deu && [ "$(prontos)" = 0 ] && bom "toca direto do HD, sem copiar" || ruim "toca direto do HD, sem copiar" "$cod $resp"
+faz toca; sleep 1; pede estado; vale "direto do HD, anda" '.tocando == true and .pos > 0'; faz para; sleep 0.5
+pede copia "$(corpo --arg i "$dois" '{id: $i}')"; deu && [ "$(prontos)" = 1 ] && bom "copia na hora" || ruim "copia na hora" "$cod $resp"
+pede abre_ve "$(corpo --arg i "$dois" '{id: $i}')"; vale "copiada, abre sem perguntar" '. == null'
+rm -rf "$pasta/prontas"
+data() { pede inicio; pede salva_repertorios "$(jq -c --arg d "$1" --argjson i "$(corpo '$ARGS.positional' --args "$um" "$dois")" '{v: (.repertorios | .listas = ([.listas[] | select(.nome != "Do dia")] + [{nome: "Do dia", ids: $i, data: $d}])), base: .repertorios.versao}' <<<"$resp")"; deu || ruim "salva a data" "$cod $resp"; }
+pronto_tudo() { pede estado; se --arg a "$um" --arg b "$dois" '.agenda[$a] == "pronta" and .agenda[$b] == "pronta"'; }
+data 2999-01-30; espera_ate "com a data, prepara as duas sozinho" pronto_tudo
+[ "$(prontos)" = 2 ] && bom "as duas estão no computador" || ruim "as duas estão no computador" "$(prontos)"
+mv "$hdx/Outra do HD" "$hdx/saiu"; pede abre "$(corpo --arg i "$dois" '{id: $i}')"; if deu; then bom "sem o HD, a preparada abre"; else ruim "sem o HD, a preparada abre" "$cod $resp"; fi
+pede abre "$(corpo --arg i "$pequena" '{id: $i}')"
+nada() { [ "$(prontos)" = 0 ]; }
+data 2020-01-30; espera_ate "o dia passou: as cópias saem" nada
+pede abre "$(corpo --arg i "$dois" '{id: $i}')"; nega "sem o HD e sem cópia, explica"
+marca="$hdx/saiu"; pede religa "$(corpo --arg i "$dois" --arg c "$marca" '{id: $i, caminho: $c}')"; vale "acha os áudios na pasta nova" '.bytes == 0'
+pede abre "$(corpo --arg i "$dois" '{id: $i}')"; if deu; then bom "e a música volta a abrir"; else ruim "e a música volta a abrir" "$cod $resp"; fi
+pede religa "$(corpo --arg i "$dois" --arg c "$fora" '{id: $i, caminho: $c}')"; nega "não procura fora dos lugares"
+if sha256sum -c --quiet "$t/originais.txt" >/dev/null 2>&1; then bom "os originais continuam iguais"; else ruim "os originais continuam iguais"; fi
+pede abre "$(corpo --arg i "$pequena" '{id: $i}')"
 
 # ---------- reabrir
 parte "Fechar e abrir de novo"

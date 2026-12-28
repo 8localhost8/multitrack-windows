@@ -1,10 +1,10 @@
 //! Completa o que a pasta da música não diz: o tom, ouvindo as faixas, e a capa, no catálogo público do iTunes.
 
-use crate::biblioteca::{Ficha, R};
+use crate::biblioteca::{FaixaInfo, Ficha, R};
+use crate::fonte::Som;
 use crate::projeto::sem_acento;
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::Serialize;
-use std::path::Path;
 
 const NOTAS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
 const N: usize = 8192;
@@ -12,16 +12,10 @@ const N: usize = 8192;
 const FOLGA: f64 = 0.05;
 
 /// Quanto de cada nota soa na faixa: (tudo, só o grave). Lê do disco aos pedaços.
-fn notas(p: &Path, canais: usize) -> Option<([f64; 12], [f64; 12])> {
-    let arq = std::fs::File::open(p).ok()?;
-    let mapa = unsafe { memmap2::Mmap::map(&arq).ok()? };
-    let quadro = canais.max(1) * 2;
+fn notas(som: &Som) -> Option<([f64; 12], [f64; 12])> {
     // 12 kHz: média de quatro quadros
-    let em = |i: usize| -> f32 {
-        let a = i * 4 * quadro;
-        mapa.get(a..a + 4 * quadro).map_or(0.0, |b| b.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32).sum::<f32>() / (4 * canais.max(1)) as f32 / 32768.0)
-    };
-    let total = mapa.len() / quadro / 4;
+    let total = som.quadros as usize / 4;
+    let mut quatro = vec![[0f32; 2]; N * 4];
     let fft = FftPlanner::new().plan_fft_forward(N);
     let faixa: Vec<(usize, usize, bool)> = (1..N / 2)
         .filter_map(|k| {
@@ -31,7 +25,9 @@ fn notas(p: &Path, canais: usize) -> Option<([f64; 12], [f64; 12])> {
         .collect();
     let (mut tudo, mut grave, mut forca) = ([0f64; 12], [0f64; 12], 0f64);
     for q in 0..total / N {
-        let mut b: Vec<Complex<f32>> = (0..N).map(|i| Complex::new(em(q * N + i) * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (N - 1) as f32).cos()), 0.0)).collect();
+        som.le((q * N * 4) as i64, &mut quatro);
+        let em = |i: usize| quatro[i * 4..i * 4 + 4].iter().map(|x| x[0] + x[1]).sum::<f32>() / 8.0;
+        let mut b: Vec<Complex<f32>> = (0..N).map(|i| Complex::new(em(i) * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (N - 1) as f32).cos()), 0.0)).collect();
         forca += b.iter().map(|x| x.re as f64 * x.re as f64).sum::<f64>();
         fft.process(&mut b);
         for (k, nota, baixo) in &faixa {
@@ -72,10 +68,10 @@ fn escolhe(tudo: &[f64; 12], grave: &[f64; 12]) -> Option<(String, f64)> {
 }
 
 /// Tom da música pelo som das faixas afinadas. O segundo valor diz se ficou em dúvida.
-pub fn tom(pasta: &Path, f: &Ficha) -> Option<(String, bool)> {
+pub fn tom(abre: &dyn Fn(&FaixaInfo) -> R<Som>, f: &Ficha) -> Option<(String, bool)> {
     let (mut tudo, mut grave) = ([0f64; 12], [0f64; 12]);
     for x in f.faixas.iter().filter(|x| !x.fones && !crate::biblioteca::sem_nota(&x.nome) && !["loop", "fx"].iter().any(|r| x.nome.to_lowercase().contains(r))) {
-        if let Some((t, g)) = notas(&pasta.join(&x.arq), x.canais) {
+        if let Some((t, g)) = abre(x).ok().and_then(|s| notas(&s)) {
             for i in 0..12 {
                 tudo[i] += t[i];
                 grave[i] += g[i];
@@ -213,7 +209,7 @@ mod teste {
             let Ok(b) = std::fs::read(p.path().join("musica.json")) else { continue };
             let f: Ficha = serde_json::from_slice(&b).unwrap();
             let i = std::time::Instant::now();
-            let t = tom(&p.path(), &f);
+            let t = tom(&|x| Som::pcm(&p.path().join(&x.arq), x.canais), &f);
             println!("{} | ficha {:?} | som {t:?} | {:.1} s", f.nome, f.tom, i.elapsed().as_secs_f64());
             if std::env::var_os("MULTITRACK_REDE").is_some() {
                 let v = procura(&busca(&f.nome)).unwrap();

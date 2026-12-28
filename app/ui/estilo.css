@@ -66,7 +66,7 @@ dialog label{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-
 #solta{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;background:var(--fundo);z-index:5}
 #solta{background:#0a2f35e8;color:#fff;font-size:34px;z-index:20;border:6px dashed var(--ciano)}#aviso{z-index:30}
 dialog .botoes{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}dialog .botoes button{min-width:52px;min-height:46px;font-size:16px;font-weight:600}dialog .botoes [aria-pressed=true]{background:var(--ciano);color:#04252b;box-shadow:none}
-dialog input[type=number],dialog input[type=text],dialog select{width:100%;height:46px;font:inherit;font-size:18px;border:1px solid var(--linha);border-radius:6px;padding:0 12px;background:var(--fundo);color:var(--texto);margin:4px 0 14px}dialog .corpo{max-height:62vh;overflow:auto}dialog h3{font-size:14px;margin-top:6px}
+dialog input[type=number],dialog input[type=text],dialog input[type=date],dialog select{width:100%;height:46px;font:inherit;font-size:18px;border:1px solid var(--linha);border-radius:6px;padding:0 12px;background:var(--fundo);color:var(--texto);margin:4px 0 14px}dialog .corpo{max-height:62vh;overflow:auto}dialog h3{font-size:14px;margin-top:6px}
 dialog .lista button{display:block;width:100%;text-align:left;margin-bottom:6px;min-height:48px}
 button:disabled{opacity:.4}.pausado{opacity:.35;pointer-events:none}
 @media(max-height:700px){.onda-linha{height:118px}.pad,.voz{height:104px}}

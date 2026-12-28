@@ -5,7 +5,6 @@
 use crate::biblioteca::{Ficha, Parte};
 use crate::motor::SR;
 use rustfft::{num_complex::Complex, FftPlanner};
-use std::path::Path;
 use std::sync::OnceLock;
 
 const N: usize = 12; // números por centésimo de segundo
@@ -222,28 +221,31 @@ fn partes(f: &Ficha, som: &[f32]) -> (Vec<Parte>, usize) {
     (v, nao)
 }
 
-/// Lê a faixa guia já importada.
-pub fn da_faixa(p: &Path, f: &Ficha, canais: usize) -> Option<(Vec<Parte>, usize)> {
-    let arq = std::fs::File::open(p).ok()?;
-    // o arquivo é nosso e ninguém escreve nele depois de importado
-    let mapa = unsafe { memmap2::Mmap::map(&arq).ok()? };
-    let ch = canais.max(1);
+/// Ouve a faixa guia da música.
+pub fn da_faixa(som: &crate::fonte::Som, f: &Ficha) -> (Vec<Parte>, usize) {
     // a guia pode ter sido movida ou cortada: ouve como ela toca na música
-    let quadros = (mapa.len() / 2 / ch) as i64;
-    let (desl, de, ate) = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| crate::biblioteca::e_guia(&x.nome))).map_or((0, 0, quadros), |x| x.trecho(f.veloc, quadros));
+    let (desl, de, ate) = f.faixas.iter().find(|x| x.guia.unwrap_or_else(|| crate::biblioteca::e_guia(&x.nome))).map_or((0, 0, som.quadros), |x| x.trecho(f.veloc, som.quadros));
+    // um pedaço por vez: a faixa inteira na memória não cabe em computador fraco
+    let pedaco = std::cell::RefCell::new((i64::MIN, vec![[0f32; 2]; 4096]));
     let le = |q: usize| {
         let q = q as i64 - desl;
         if q < de || q >= ate {
             return 0.0;
         }
-        let i = q as usize * ch * 2;
-        mapa[i..i + ch * 2].chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).sum::<f32>() / ch as f32
+        let mut p = pedaco.borrow_mut();
+        if p.0 != q / 4096 {
+            p.0 = q / 4096;
+            som.le(q / 4096 * 4096, &mut p.1);
+        }
+        let x = p.1[q as usize % 4096];
+        (x[0] + x[1]) / 2.0
     };
-    Some(partes(f, &dezesseis((desl + ate).max(0) as usize, le)))
+    partes(f, &dezesseis((desl + ate).max(0) as usize, le))
 }
 
 #[cfg(test)]
 mod teste {
+    use std::path::Path;
     use super::*;
     use crate::biblioteca::decodifica;
 
