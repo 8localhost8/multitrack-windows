@@ -93,6 +93,8 @@ struct App {
     com_pressa: AtomicI64,
     /// músicas dos repertórios com data: "pronta", "fila", "preparando" ou o que deu errado
     agenda: Mutex<std::collections::BTreeMap<String, String>>,
+    /// músicas com cópia inteira no computador, e até que dia ela fica
+    copias: Mutex<std::collections::BTreeMap<String, String>>,
     /// mudou alguma coisa que a agenda precisa olhar de novo
     olha_agenda: AtomicBool,
     /// músicas antigas cujos áudios apareceram na última procura
@@ -174,7 +176,7 @@ impl App {
         compacto::limpa(&bib.raiz);
         let pasta = pasta::guardada(&bib.raiz.join("cifras")).map(Arc::new);
         let sem_hd = AtomicBool::new(bib.casa.agora().is_err());
-        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default() };
+        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), copias: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default() };
         Ok((a, motor, lx))
     }
     fn vez(&self) -> R<Vez> {
@@ -350,7 +352,7 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "cifraV": aberta.as_ref().map(|x| x.2), "importou": *a.importou.lock().unwrap(), "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
-        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "agenda": *a.agenda.lock().unwrap(), "semHD": a.sem_hd.load(Relaxed)
+        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "agenda": *a.agenda.lock().unwrap(), "copias": *a.copias.lock().unwrap(), "semHD": a.sem_hd.load(Relaxed)
     })
 }
 
@@ -569,15 +571,102 @@ fn abre_ve(a: &App, id: &str) -> R<Value> {
     }
     Ok(json!({"nome": f.nome, "bytes": bytes, "direto": a.bib.falta(&f, true)?.0.is_empty(), "nuvem": nuvem(&f)}))
 }
-/// Copia a música para o computador, mesmo com outra tocando. Fica até o fim do dia.
-fn copia(a: &App, id: &str) -> R<Value> {
+/// Das músicas que acabaram de entrar, as que moram em HD externo ou na nuvem: a tela pergunta uma vez só, por todas.
+fn novas_ve(a: &App, ids: &[String]) -> R<Value> {
+    let (mut fora, mut nomes, mut bytes, mut na_nuvem) = (vec![], vec![], 0, false);
+    for id in ids {
+        let f = a.bib.ficha(id)?;
+        if !f.faixas.iter().any(|x| x.origem.as_ref().is_some_and(|o| fonte::longe(&o.arq))) {
+            continue;
+        }
+        bytes += a.bib.falta(&f, false)?.1;
+        na_nuvem |= nuvem(&f);
+        fora.push(id);
+        nomes.push(f.nome);
+    }
+    Ok(json!({"ids": fora, "nomes": nomes, "bytes": bytes, "nuvem": na_nuvem}))
+}
+fn e_dia(d: &str) -> bool {
+    d.len() == 10 && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
+}
+/// Copia as músicas para o computador, mesmo com outra tocando. Ficam até o dia escolhido, ou até o fim de hoje.
+fn copia(a: &App, ids: &[String], dia: Option<&str>) -> R<Value> {
+    if dia.is_some_and(|d| !e_dia(d) || d < fonte::dia(0).as_str()) {
+        return Err("Escolha um dia de hoje em diante".into());
+    }
     let _um = a.vez()?;
     a.cancela.store(false, Relaxed);
-    let _f = a.faz_ja();
-    let f = a.bib.ficha(id)?;
-    a.bib.prepara(&f, false, usize::MAX, &|| !a.cancela.load(Relaxed), &|m| *a.progresso.lock().unwrap() = m)?;
-    a.bib.fica_ate(id, &fonte::dia(0));
+    let antes: Vec<_> = ids.iter().map(|i| a.bib.ate(i)).collect();
+    // marca todas antes de copiar a primeira: se o programa fechar no meio, o trabalho de fundo termina
+    for (id, tinha) in ids.iter().zip(&antes) {
+        let hoje = fonte::dia(0);
+        let d = dia.map_or_else(|| tinha.clone().filter(|t| *t > hoje).unwrap_or(hoje.clone()), str::to_string);
+        a.bib.fica_ate(id, &d)?;
+    }
+    let mut erros = vec![];
+    for (n, id) in ids.iter().enumerate() {
+        let r = a.bib.ficha(id).and_then(|f| {
+            let _f = a.faz_ja();
+            let qual = if ids.len() > 1 { format!("{} ({} de {}). ", f.nome, n + 1, ids.len()) } else { String::new() };
+            a.bib.prepara(&f, false, usize::MAX, &|| !a.cancela.load(Relaxed), &|m| *a.progresso.lock().unwrap() = format!("{qual}{m}")).map_err(|m| if m == biblioteca::PAREI || ids.len() == 1 { m } else { format!("{}: {m}", f.nome) })
+        });
+        match r {
+            Ok(_) => drop(a.agenda.lock().unwrap().insert(id.clone(), "pronta".into())),
+            Err(m) if m == biblioteca::PAREI => {
+                // a pessoa desistiu: as que faltam voltam a ser como eram
+                for (id, tinha) in ids.iter().zip(&antes).skip(n) {
+                    a.bib.fica_ate(id, tinha.as_deref().unwrap_or(""))?;
+                }
+                erros.push(m);
+                break;
+            }
+            Err(m) => erros.push(m),
+        }
+        anota_copias(a);
+    }
+    a.olha_agenda.store(true, Relaxed);
+    if erros.is_empty() { Ok(Value::Null) } else { Err(erros.join(". ")) }
+}
+/// Muda até que dia a cópia de uma música fica no computador. Sem dia, ela sai.
+fn guarda(a: &App, id: &str, dia: &str) -> R<Value> {
+    if !dia.is_empty() && !e_dia(dia) {
+        return Err("Esse dia não existe".into());
+    }
+    a.bib.fica_ate(id, dia)?;
+    anota_copias(a);
+    a.olha_agenda.store(true, Relaxed);
     Ok(Value::Null)
+}
+/// O que a tela marca de verde: só com a cópia inteira. Enquanto a agenda confere de novo, fica como estava.
+fn anota_copias(a: &App) {
+    let (v, g) = (agendadas(a), a.agenda.lock().unwrap().clone());
+    let mut c = a.copias.lock().unwrap();
+    *c = v.into_iter().filter(|(i, _)| (g.get(i).is_some_and(|e| e == "pronta") || c.contains_key(i) && g.get(i).is_none_or(|e| e == "fila")) && a.bib.tem_copia(i)).collect();
+}
+/// A música aberta tocava do HD e a cópia ficou pronta: passa a tocar da cópia, no mesmo ponto, e o HD pode sair.
+fn larga_o_hd(a: &App) -> R<()> {
+    let Some(id) = a.aberta.lock().unwrap().as_ref().map(|x| x.0.id.clone()).filter(|i| a.bib.vai_direto(i)) else { return Ok(()) };
+    if a.agenda.lock().unwrap().get(&id).is_none_or(|e| e != "pronta") || !a.bib.falta(&a.bib.ficha(&id)?, false)?.0.is_empty() {
+        return Ok(());
+    }
+    let mut g = a.aberta.lock().unwrap();
+    let Some((f, faixas)) = g.as_mut().filter(|x| x.0.id == id) else { return Ok(()) };
+    let play = a.play.lock().unwrap();
+    if a.tocou_desde(&play, Instant::now()) {
+        return Ok(());
+    }
+    a.bib.direto.lock().unwrap().remove(&id);
+    // com uma edição ainda não salva, continua valendo a edição
+    let tela = a.previa.lock().unwrap().clone().filter(|p| p.id == id);
+    let r = a.bib.abre(f).and_then(|n| {
+        a.carrega(tela.as_ref().unwrap_or(f), n.clone(), true)?;
+        *faixas = n;
+        Ok(())
+    });
+    if r.is_err() {
+        a.bib.direto.lock().unwrap().insert(id);
+    }
+    r
 }
 /// Onde estão os áudios de uma música, para o lápis dela.
 fn onde(a: &App, id: &str) -> R<Value> {
@@ -591,7 +680,8 @@ fn onde(a: &App, id: &str) -> R<Value> {
         }
     }
     let falta = f.faixas.iter().filter_map(|x| x.origem.as_ref()?.acha().err()).next();
-    Ok(json!({"pastas": v, "falta": falta, "antiga": biblioteca::antiga(&f), "nuvem": nuvem(&f), "longe": f.faixas.iter().any(|x| x.origem.as_ref().is_some_and(|o| fonte::longe(&o.arq)))}))
+    let lista = a.repertorios()["listas"].as_array().into_iter().flatten().filter(|l| l["ids"].as_array().is_some_and(|x| x.iter().any(|y| y == id))).filter_map(|l| Some((l["data"].as_str()?.to_string(), l["nome"].as_str()?.to_string()))).max();
+    Ok(json!({"ate": a.bib.ate(id), "lista": lista, "pastas": v, "falta": falta, "antiga": biblioteca::antiga(&f), "nuvem": nuvem(&f), "longe": f.faixas.iter().any(|x| x.origem.as_ref().is_some_and(|o| fonte::longe(&o.arq)))}))
 }
 /// Sem cópia pronta, toca direto do HD se der: quem quis copiar já passou por `copia`.
 fn abre_se(a: &App, id: &str, antes: Option<Option<&str>>) -> R<Value> {
@@ -636,18 +726,24 @@ fn abre_se(a: &App, id: &str, antes: Option<Option<&str>>) -> R<Value> {
 
 /// Meio-dia a mais: o culto que passa da meia-noite não perde as músicas no meio.
 const FOLGA_DO_DIA: i64 = 12;
-/// As músicas dos repertórios com data de hoje em diante, a data mais perto primeiro.
-fn agendadas(a: &App) -> Vec<String> {
+/// As músicas com data de hoje em diante, no repertório ou nelas mesmas, a mais perto primeiro. Vai com o último dia de cada uma.
+fn agendadas(a: &App) -> Vec<(String, String)> {
     let (r, hoje) = (a.repertorios(), fonte::dia(FOLGA_DO_DIA));
-    let mut v: Vec<(&str, &Value)> = r["listas"].as_array().into_iter().flatten().filter_map(|l| Some((l["data"].as_str().filter(|d| *d >= hoje.as_str())?, &l["ids"]))).collect();
-    v.sort_by_key(|x| x.0);
-    let mut ids: Vec<String> = vec![];
-    for i in v.iter().flat_map(|x| x.1.as_array().into_iter().flatten()).filter_map(|x| x.as_str()) {
-        if !ids.iter().any(|x| x == i) {
-            ids.push(i.into());
+    let mut v = a.bib.marcadas();
+    for l in r["listas"].as_array().into_iter().flatten() {
+        let Some(d) = l["data"].as_str() else { continue };
+        v.extend(l["ids"].as_array().into_iter().flatten().filter_map(|x| Some((x.as_str()?.to_string(), d.to_string()))));
+    }
+    v.retain(|x| x.1 >= hoje);
+    v.sort_by(|x, y| x.1.cmp(&y.1));
+    let mut s: Vec<(String, String)> = vec![];
+    for (i, d) in v {
+        match s.iter_mut().find(|x| x.0 == i) {
+            Some(x) => x.1 = d,
+            None => s.push((i, d)),
         }
     }
-    ids
+    s
 }
 /// Um passo do trabalho de fundo: apaga o que venceu e deixa pronta uma faixa das músicas com data.
 /// Devolve se vale continuar logo.
@@ -656,7 +752,7 @@ fn cuida_da_agenda(a: &App, olhou: &mut Option<Instant>) -> bool {
     if !calmo() || a.importando.load(Relaxed) || a.sem_hd.load(Relaxed) {
         return false;
     }
-    let ids = agendadas(a);
+    let ids: Vec<String> = agendadas(a).into_iter().map(|x| x.0).collect();
     let Ok(_f) = a.fazendo.try_lock() else { return false };
     let de_novo = a.olha_agenda.swap(false, Relaxed);
     if de_novo || olhou.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
@@ -669,9 +765,17 @@ fn cuida_da_agenda(a: &App, olhou: &mut Option<Instant>) -> bool {
         for i in &ids {
             g.entry(i.clone()).or_insert("fila".into());
         }
+        drop(g);
+        anota_copias(a);
+    }
+    if let Err(m) = larga_o_hd(a) {
+        eprintln!("não larguei o HD: {m}");
     }
     let Some(id) = ids.iter().find(|i| a.agenda.lock().unwrap().get(*i).is_some_and(|e| e == "fila" || e == "preparando")) else { return false };
-    let poe = |t: &str| drop(a.agenda.lock().unwrap().insert(id.clone(), t.into()));
+    let poe = |t: &str| {
+        a.agenda.lock().unwrap().insert(id.clone(), t.into());
+        anota_copias(a);
+    };
     let r = a.bib.ficha(id).and_then(|f| {
         if !a.bib.falta(&f, false)?.0.is_empty() {
             poe("preparando");
@@ -1092,7 +1196,7 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
     let n = a.importou.lock().unwrap().as_ref().and_then(|x| x["n"].as_u64()).unwrap_or(0) + 1;
     let a = a.clone();
     std::thread::spawn(move || {
-        let (mut nomes, mut erros) = (vec![], vec![]);
+        let (mut nomes, mut ids, mut erros) = (vec![], vec![], vec![]);
         let mut fila: std::collections::VecDeque<(PathBuf, Vec<PathBuf>, Option<(PathBuf, Arc<compacto::Aberto>)>)> = v.into_iter().map(|(p, arqs)| (p, arqs, None)).collect();
         // `z` segura a pasta provisória do zip até a última música dele entrar
         while let Some((p, arqs, z)) = fila.pop_front() {
@@ -1131,6 +1235,7 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
                     if let Some(Err(m)) = lista.as_ref().map(|l| poe_no_repertorio(&a, l, &f.id)) {
                         erros.push(format!("{}: {m}", f.nome));
                     }
+                    ids.push(f.id);
                     nomes.push(f.nome);
                     a.avisa_telas("");
                 }
@@ -1138,7 +1243,7 @@ fn importa_da_rede(a: &Arc<App>, caminhos: Vec<String>, lista: Option<String>) -
             }
         }
         drop(fila);
-        *a.importou.lock().unwrap() = Some(json!({"n": n, "ok": erros.is_empty(), "erro": erros.join(". "), "nomes": nomes}));
+        *a.importou.lock().unwrap() = Some(json!({"n": n, "ok": erros.is_empty(), "erro": erros.join(". "), "nomes": nomes, "ids": ids}));
         drop(vez);
     });
     Ok(json!({"comecou": true, "n": n, "musicas": quantas}))
@@ -1184,7 +1289,7 @@ fn salva_repertorios(a: &App, mut v: Value, base: Option<u64>, local: bool) -> R
     }
     for l in v["listas"].as_array_mut().into_iter().flatten() {
         // só uma data de verdade: é ela que decide o que se apaga
-        let certa = l["data"].as_str().is_some_and(|d| d.len() == 10 && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }));
+        let certa = l["data"].as_str().is_some_and(e_dia);
         if !certa {
             l.as_object_mut().map(|o| o.remove("data"));
         }
@@ -1890,8 +1995,11 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         "abre_ve" => abre_ve(a, &id_pedido),
         "copia" => {
             a.livre(eu)?;
-            copia(a, &id_pedido)
+            let ids: Vec<String> = if v["ids"].is_null() { vec![id_pedido.clone()] } else { le(&v, "ids")? };
+            copia(a, &ids, v["dia"].as_str())
         }
+        "novas_ve" => novas_ve(a, &le::<Vec<String>>(&v, "ids")?),
+        "guarda" => guarda(a, &id_pedido, &le::<String>(&v, "dia")?),
         "onde" => onde(a, &id_pedido),
         "abre" => {
             a.livre(eu)?;
@@ -2411,7 +2519,7 @@ mod teste {
         web(&a, "abre", json!({"id": ids[0]})).unwrap();
         cuida_da_agenda(&a, &mut None);
         assert_eq!(pesados(&a.bib.raiz).len(), 2);
-        a.bib.fica_ate(&ids[1], "2020-01-01");
+        a.bib.fica_ate(&ids[1], "2020-01-01").unwrap();
         cuida_da_agenda(&a, &mut None);
         assert!(pesados(&a.bib.raiz).is_empty());
         // com data no repertório, as duas ficam prontas sozinhas
@@ -2449,6 +2557,76 @@ mod teste {
         std::fs::rename(c.0.join("lugar/guardado"), &hd).unwrap();
         agenda_toda(&a);
         assert_eq!(a.agenda.lock().unwrap()[&ids[0]], "pronta");
+    }
+    #[test]
+    fn copia_todas_as_que_entraram() {
+        let (c, a, _m) = app("varias");
+        let hd = c.0.join("lugar/hd externo");
+        for n in ["Um", "Dois", "Três"] {
+            std::fs::create_dir_all(hd.join(n)).unwrap();
+            som(&hd.join(n).join("Voz.wav"));
+        }
+        std::fs::create_dir_all(c.0.join("lugar/Daqui")).unwrap();
+        som(&c.0.join("lugar/Daqui/Voz.wav"));
+        let v = pc(&a, "importa", json!({"caminhos": [hd.join("Um"), hd.join("Dois"), hd.join("Três"), c.0.join("lugar/Daqui")]})).unwrap();
+        let todas: Vec<String> = v.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(todas.len(), 4);
+        let _ = std::fs::remove_dir_all(a.bib.raiz.join("prontas"));
+        // uma pergunta só, pelas três que estão no HD
+        let r = web(&a, "novas_ve", json!({"ids": todas})).unwrap();
+        let ids: Vec<String> = serde_json::from_value(r["ids"].clone()).unwrap();
+        assert!(ids.len() == 3 && r["bytes"] == 3 * 96000, "{r}");
+        // aberta direto do HD, passa para a cópia sozinha
+        web(&a, "abre", json!({"id": ids[0]})).unwrap();
+        assert!(a.bib.vai_direto(&ids[0]));
+        let ate = |i: &str| estado(&a, 0, 0, "x")["copias"][i].clone();
+        assert!(ate(&ids[0]).is_null());
+        web(&a, "copia", json!({"ids": ids, "dia": "2999-01-30"})).unwrap();
+        assert_eq!(pesados(&a.bib.raiz).len(), 3);
+        assert!(ids.iter().all(|i| ate(i) == "2999-01-30"));
+        esvazia(&a);
+        agenda_toda(&a);
+        assert!(!a.bib.vai_direto(&ids[0]) && ids.iter().all(|i| ate(i) == "2999-01-30"));
+        assert!(ate(todas.iter().find(|i| !ids.contains(i)).unwrap()).is_null());
+        // copiar de novo sem dizer o dia não encurta a data
+        web(&a, "copia", json!({"id": ids[1]})).unwrap();
+        assert_eq!(ate(&ids[1]), "2999-01-30");
+        // muda a data no lápis; a do repertório segura a cópia se for depois
+        web(&a, "guarda", json!({"id": ids[1], "dia": "2999-03-01"})).unwrap();
+        assert_eq!(ate(&ids[1]), "2999-03-01");
+        let r = a.repertorios();
+        pc(&a, "salva_repertorios", json!({"v": {"atual": 0, "listas": [{"nome": "Culto", "ids": [ids[2]], "data": "2999-02-02"}]}, "base": r["versao"]})).unwrap();
+        for i in &ids[1..] {
+            web(&a, "guarda", json!({"id": i, "dia": ""})).unwrap();
+        }
+        esvazia(&a);
+        agenda_toda(&a);
+        assert!(ate(&ids[1]).is_null() && ate(&ids[2]) == "2999-02-02" && ate(&ids[0]) == "2999-01-30");
+        assert_eq!(pesados(&a.bib.raiz).len(), 2);
+        assert_eq!(web(&a, "onde", json!({"id": ids[2]})).unwrap()["lista"], json!(["2999-02-02", "Culto"]));
+        // só a data, sem cópia: o trabalho de fundo copia
+        web(&a, "guarda", json!({"id": ids[1], "dia": "2999-01-01"})).unwrap();
+        assert!(ate(&ids[1]).is_null());
+        agenda_toda(&a);
+        assert_eq!(ate(&ids[1]), "2999-01-01");
+        // uma que falha não impede as outras
+        for i in &ids {
+            web(&a, "guarda", json!({"id": i, "dia": ""})).unwrap();
+        }
+        let _ = web(&a, "abre", json!({"id": todas.iter().find(|i| !ids.contains(i)).unwrap()})).unwrap();
+        esvazia(&a);
+        let r = a.repertorios();
+        pc(&a, "salva_repertorios", json!({"v": {"atual": 0, "listas": [{"nome": "Culto", "ids": []}]}, "base": r["versao"]})).unwrap();
+        agenda_toda(&a);
+        assert!(pesados(&a.bib.raiz).is_empty() && estado(&a, 0, 0, "x")["copias"] == json!({}));
+        let some = a.bib.ficha(&ids[0]).unwrap().faixas[0].origem.as_ref().unwrap().arq.clone();
+        std::fs::rename(&some, some.with_extension("x")).unwrap();
+        assert!(web(&a, "copia", json!({"ids": ids})).is_err());
+        assert!(ate(&ids[0]).is_null() && ate(&ids[1]) == fonte::dia(0) && ate(&ids[2]) == fonte::dia(0));
+        for d in ["2020-01-01", "amanhã", ""] {
+            assert!(web(&a, "copia", json!({"id": ids[1], "dia": d})).is_err());
+        }
+        assert!(web(&a, "guarda", json!({"id": "../x", "dia": "2999-01-01"})).is_err());
     }
     #[test]
     fn direto_do_hd_fecha_se_ele_sai() {

@@ -84,6 +84,7 @@ O Multitrack não copia as músicas. Ele guarda só o lugar de cada arquivo e to
 
 Para o HD externo não atrapalhar na hora de tocar:
 
+- **Ao adicionar músicas do HD:** o programa pergunta uma vez, para todas, se copia para o computador e até que dia. O check verde ao lado do nome mostra quais estão copiadas. A data muda no lápis da música.
 - **Planeje pelo dia:** no lápis do repertório, preencha **Dia do evento**. O programa copia para o computador as músicas que estão no HD e apaga as cópias no dia seguinte.
 - **Música de última hora:** ao abrir uma música do HD que não está preparada, o programa pergunta se copia na hora ou toca direto do HD. Tocando direto, não tire o HD: o programa pode fechar.
 

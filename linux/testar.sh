@@ -549,6 +549,14 @@ faz toca; sleep 1; pede estado; vale "direto do HD, anda" '.tocando == true and 
 pede copia "$(corpo --arg i "$dois" '{id: $i}')"; deu && [ "$(prontos)" = 1 ] && bom "copia na hora" || ruim "copia na hora" "$cod $resp"
 pede abre_ve "$(corpo --arg i "$dois" '{id: $i}')"; vale "copiada, abre sem perguntar" '. == null'
 rm -rf "$pasta/prontas"
+pede novas_ve "$(corpo --arg a "$um" --arg b "$dois" --arg c "$pequena" '{ids: [$a, $b, $c]}')"; vale "várias novas: uma pergunta só, pelas do HD" --arg a "$um" --arg b "$dois" '.ids == [$a, $b] and .bytes > 0'
+pede copia "$(corpo --arg a "$um" --arg b "$dois" '{ids: [$a, $b], dia: "2999-01-30"}')"; deu && [ "$(prontos)" = 2 ] && bom "copia as duas de uma vez" || ruim "copia as duas de uma vez" "$cod $resp"
+pede estado; vale "as duas ganham o check, com a data" --arg a "$um" --arg b "$dois" '.copias[$a] == "2999-01-30" and .copias[$b] == "2999-01-30"'
+pede abre "$(corpo --arg i "$pequena" '{id: $i}')"
+pede guarda "$(corpo --arg i "$um" '{id: $i, dia: "2999-02-01"}')"; pede estado; vale "muda a data da música" --arg a "$um" '.copias[$a] == "2999-02-01"'
+sem_check() { pede estado; se --arg a "$dois" '.copias[$a] == null' && [ "$(prontos)" = 1 ]; }
+pede guarda "$(corpo --arg i "$dois" '{id: $i, dia: ""}')"; espera_ate "sem data, a cópia sai e o check some" sem_check
+pede guarda "$(corpo --arg i "$um" '{id: $i, dia: ""}')"; rm -rf "$pasta/prontas"
 data() { pede inicio; pede salva_repertorios "$(jq -c --arg d "$1" --argjson i "$(corpo '$ARGS.positional' --args "$um" "$dois")" '{v: (.repertorios | .listas = ([.listas[] | select(.nome != "Do dia")] + [{nome: "Do dia", ids: $i, data: $d}])), base: .repertorios.versao}' <<<"$resp")"; deu || ruim "salva a data" "$cod $resp"; }
 pronto_tudo() { pede estado; se --arg a "$um" --arg b "$dois" '.agenda[$a] == "pronta" and .agenda[$b] == "pronta"'; }
 data 2999-01-30; espera_ate "com a data, prepara as duas sozinho" pronto_tudo

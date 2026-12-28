@@ -595,12 +595,27 @@ impl Biblioteca {
             }
         }
     }
-    /// Copiada na hora: fica no computador até acabar este dia.
-    pub fn fica_ate(&self, id: &str, dia: &str) {
+    /// Escolhida pela pessoa: fica no computador até acabar este dia. Sem dia, deixa de ficar.
+    pub fn fica_ate(&self, id: &str, dia: &str) -> R<()> {
+        self.pasta(id)?;
         let p = self.prontas(id);
-        if p.is_dir() {
-            let _ = std::fs::write(p.join(ATE), dia);
+        if dia.is_empty() {
+            let _ = std::fs::remove_file(p.join(ATE));
+            return Ok(());
         }
+        std::fs::create_dir_all(&p).and_then(|_| std::fs::write(p.join(ATE), dia)).map_err(|e| format!("Não consegui guardar a data: {e}"))
+    }
+    pub fn ate(&self, id: &str) -> Option<String> {
+        std::fs::read_to_string(self.prontas(id).join(ATE)).ok().filter(|d| !d.is_empty())
+    }
+    /// As músicas que a pessoa mandou deixar no computador, e até que dia.
+    pub fn marcadas(&self) -> Vec<(String, String)> {
+        let d = std::fs::read_dir(self.raiz.join("prontas")).into_iter().flatten().flatten();
+        d.map(|x| x.file_name().to_string_lossy().to_string()).filter(|i| !i.starts_with('.') && self.pasta(i).is_ok_and(|p| p.is_dir())).filter_map(|i| Some((self.ate(&i)?, i))).map(|(d, i)| (i, d)).collect()
+    }
+    /// Tem áudio copiado no computador, e não só a data.
+    pub fn tem_copia(&self, id: &str) -> bool {
+        std::fs::read_dir(self.prontas(id)).into_iter().flatten().flatten().any(|x| x.file_name().to_string_lossy().ends_with(".pcm"))
     }
     /// Apaga os áudios prontos das músicas que não estão em `ficam` nem foram copiadas para hoje.
     pub fn varre(&self, ficam: &HashSet<String>, hoje: &str) {
