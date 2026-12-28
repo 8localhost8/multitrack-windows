@@ -138,12 +138,12 @@ fn pausa(f: &std::process::Child, sim: bool) {
 }
 /// Quanto cabe no disco. None = não deu para saber.
 #[cfg(unix)]
-fn livre(p: &Path) -> Option<u64> {
+pub fn livre(p: &Path) -> Option<u64> {
     let o = Command::new("df").args(["-B1", "--output=avail"]).arg(p).stderr(Stdio::null()).output().ok()?;
     String::from_utf8_lossy(&o.stdout).lines().last()?.trim().parse().ok()
 }
 #[cfg(windows)]
-fn livre(p: &Path) -> Option<u64> {
+pub fn livre(p: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let w: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
     let mut n = 0u64;

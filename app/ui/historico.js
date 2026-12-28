@@ -1,5 +1,6 @@
 // tudo o que mudou, da versão mais nova para a mais antiga. n = novo, m = mudou, c = corrigido
 const HISTORICO=[
+{v:'1.2.0',d:'28/12/2026',n:['As músicas podem morar em um HD externo ou em outra pasta: Ajustes, Onde ficam as músicas','Depois de importar, o app oferece mandar os áudios originais para a Lixeira, para a música não ocupar espaço em dobro','Com o HD desligado, o app avisa, guarda os repertórios e volta sozinho quando ele é ligado']},
 {v:'1.1.1',d:'27/12/2026',n:['O endereço para abrir no celular aparece também direto nos Ajustes'],c:['No Linux, a janela Abrir em outro aparelho podia aparecer em branco']},
 {v:'1.1.0',d:'26/12/2026',n:['Exportar e importar a configuração das músicas: partes, guias, cifra e slides, num arquivo pequeno e sem o áudio','O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome','Histórico de versões em Sobre']},
 {v:'1.0.9',d:'26/12/2026',n:['Usar a guia do app na edição da música, com um volume só dela, para multitrack com guia em outra língua'],c:['Com a edição aberta, a tela ficava lenta e podia mostrar "Sem contato com o computador"']},

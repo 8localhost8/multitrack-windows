@@ -502,6 +502,31 @@ salva "" "[{\"ini\":480000,\"linha\":$v1}]" 0 "$pequena"
 espera=120; pede veloc "$(corpo --arg i "$pequena" '{id: $i, bpm: 125}')"; espera=30
 le_cifra "$pequena"; vale "mudar a velocidade leva as marcas junto" '.cifra.marcas[0].ini | . >= 383990 and . <= 384010'
 
+# ---------- músicas em outro disco
+parte "Músicas em outro lugar"
+hd="$m/HD de teste"; mkdir -p "$hd"
+soma() { (cd "$1" && find . -type f ! -name '*.novo' -exec sha256sum {} + | sort -k2); }
+soma "$pasta/musicas" >"$t/antes.txt"
+pede lugar; vale "diz onde estão e quanto ocupam" --arg p "$pasta" '.pasta == $p and .fora == false and .ligado and .bytes > 0'
+pede inicio; quantas="$(q '.biblioteca | length')"; listas="$(q -c '[.repertorios.listas[].ids]')"
+pede lugar_muda "$(corpo --arg c "$fora" '{caminho: $c}')"; nega "não muda para fora dos lugares"
+espera=180; pede lugar_muda "$(corpo --arg c "$hd" '{caminho: $c}')"; espera=30
+vale "leva todas as músicas" --argjson n "$quantas" '.foram == $n and .ficaram == [] and .sobrou == 0'
+soma "$hd/Multitrack/musicas" >"$t/depois.txt"
+if cmp -s "$t/antes.txt" "$t/depois.txt"; then bom "chegaram iguais"; else ruim "chegaram iguais" "$(diff "$t/antes.txt" "$t/depois.txt" | head -5)"; fi
+if [ -z "$(ls -A "$pasta/musicas")" ]; then bom "não sobra cópia no lugar antigo"; else ruim "não sobra cópia no lugar antigo" "$(ls -A "$pasta/musicas")"; fi
+pede inicio; vale "a biblioteca é a mesma" --argjson n "$quantas" '.biblioteca | length == $n'
+mv "$hd/Multitrack" "$hd/desligado"
+for _ in $(seq 40); do pede estado; se '.semHD == true' && break; sleep 0.2; done; vale "percebe que o HD saiu" '.semHD == true'
+pede salva_repertorios '{"v":{"atual":0,"listas":[{"nome":"X","ids":[]}]}}'; nega "sem o HD, repertório vazio não é gravado"
+mv "$hd/desligado" "$hd/Multitrack"
+for _ in $(seq 40); do pede estado; se '.semHD == false' && break; sleep 0.2; done; vale "percebe que o HD voltou" '.semHD == false'
+pede inicio; vale "repertórios e músicas inteiros" --argjson n "$quantas" --argjson l "$listas" '(.biblioteca | length) == $n and ([.repertorios.listas[].ids] == $l)'
+espera=180; pede lugar_muda '{"volta":true}'; espera=30; vale "traz de volta" --argjson n "$quantas" '.foram == $n and .sobrou == 0'
+soma "$pasta/musicas" >"$t/depois.txt"
+if cmp -s "$t/antes.txt" "$t/depois.txt"; then bom "voltaram iguais"; else ruim "voltaram iguais" "$(diff "$t/antes.txt" "$t/depois.txt" | head -5)"; fi
+rm -rf "$hd"
+
 # ---------- reabrir
 parte "Fechar e abrir de novo"
 fecha

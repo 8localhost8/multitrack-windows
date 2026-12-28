@@ -78,6 +78,15 @@ O endereço costuma terminar em `:7373`. Se essa porta estiver ocupada, o progra
 
 Para a cifra, abra a aba **Cifra** e escolha o PDF da sua pasta de louvor, uma vez só. Toque na cifra da música e depois em **Fazer a cifra seguir a música**: diga em que parte começa a cantar, cante junto e aperte a **seta para a direita** a cada linha. Quando uma parte acaba, a música para e o programa pergunta que parte começa: toque no nome dela, ou em **↩** se ela repete. É uma vez só; depois ela anda sozinha. PDF feito só de fotos não serve: ele precisa ter texto.
 
+## Músicas em um HD externo
+
+O Multitrack guarda cada música inteira, já pronta para tocar, e não usa mais os arquivos de onde ela veio. Para ela não ocupar espaço em dobro:
+
+- **Depois de importar**, o programa oferece mandar os áudios originais para a Lixeira. Os que estão em pendrive, no Google Drive ou no OneDrive não entram na oferta.
+- **Em Ajustes, Onde ficam as músicas**, escolha **Mudar para um HD**. O programa copia, confere e só depois apaga do lugar antigo.
+
+Deixe o HD sempre ligado. Sem ele, as músicas não aparecem, mas os repertórios continuam guardados e tudo volta quando ele é ligado. Não tire o HD com a música tocando: o programa pode fechar.
+
 ## Notebook escondido
 
 Dá para deixar um notebook com Xubuntu guardado, ligado na mesa de som, e usar tudo pelo celular. Prepare uma vez, ainda com ele à mão:
@@ -136,7 +145,7 @@ O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/
 
 ## Privacidade
 
-As músicas ficam em `Documentos\Multitrack`, só no seu computador. O programa não envia nada seu para fora: ao abrir, só pergunta ao GitHub se há versão nova. O controle pelo celular fica sempre ligado e só atende a rede local.
+As músicas ficam em `Documentos\Multitrack` ou no HD que você escolher. O programa não envia nada seu para fora: ao abrir, só pergunta ao GitHub se há versão nova. O controle pelo celular fica sempre ligado e só atende a rede local.
 
 > [!IMPORTANT]
 > Quem estiver no mesmo Wi-Fi pode comandar o programa, mudar os ajustes, apagar músicas e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.

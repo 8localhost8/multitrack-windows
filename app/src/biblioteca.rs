@@ -323,13 +323,16 @@ impl Ficha {
     }
 }
 
-const PROVISORIA: &str = ".importando-";
+pub const PROVISORIA: &str = ".importando-";
 
 /// música, faixas (arquivo e tamanho) e o volume de cada uma, 20 pontos por segundo
 type Ondas = (String, Vec<(String, i64)>, Arc<Vec<Vec<f32>>>);
 
 pub struct Biblioteca {
+    /// ajustes e repertórios, sempre no computador
     pub raiz: PathBuf,
+    /// onde as músicas moram: aqui ou em outro disco
+    pub casa: crate::lugar::Casa,
     /// ondas da última música pedida
     ondas: Mutex<Option<Ondas>>,
 }
@@ -337,19 +340,26 @@ pub struct Biblioteca {
 impl Biblioteca {
     pub fn nova(raiz: PathBuf) -> R<Self> {
         std::fs::create_dir_all(raiz.join("musicas")).map_err(e)?;
-        // importação interrompida na última vez: a pasta provisória é só nossa
-        for x in std::fs::read_dir(raiz.join("musicas")).map_err(e)?.flatten() {
-            if x.file_name().to_string_lossy().starts_with(PROVISORIA) {
-                let _ = std::fs::remove_dir_all(x.path());
+        let casa = crate::lugar::Casa::nova(raiz.clone());
+        // importação ou mudança de lugar interrompida na última vez: a pasta provisória é só nossa
+        for p in std::iter::once(raiz.clone()).chain(casa.agora()) {
+            for x in std::fs::read_dir(p.join("musicas")).into_iter().flatten().flatten() {
+                if x.file_name().to_string_lossy().starts_with(PROVISORIA) {
+                    let _ = std::fs::remove_dir_all(x.path());
+                }
             }
         }
-        Ok(Self { raiz, ondas: Mutex::new(None) })
+        casa.sobras();
+        Ok(Self { raiz, casa, ondas: Mutex::new(None) })
+    }
+    fn musicas(&self) -> R<PathBuf> {
+        Ok(self.casa.agora()?.join("musicas"))
     }
     pub fn pasta(&self, id: &str) -> R<PathBuf> {
         if id.is_empty() || id.contains(['/', '\\', ':']) || id.starts_with('.') {
             return Err("nome de música inválido".into());
         }
-        Ok(self.raiz.join("musicas").join(id))
+        Ok(self.musicas()?.join(id))
     }
     pub fn salva(&self, f: &Ficha) -> R<()> {
         grava(&self.pasta(&f.id)?.join("musica.json"), &serde_json::to_vec(f).map_err(e)?)
@@ -372,7 +382,7 @@ impl Biblioteca {
         Ok(f)
     }
     pub fn todas(&self) -> Vec<Ficha> {
-        let Ok(d) = std::fs::read_dir(self.raiz.join("musicas")) else { return vec![] };
+        let Some(d) = self.musicas().ok().and_then(|p| std::fs::read_dir(p).ok()) else { return vec![] };
         let mut v: Vec<_> = d.flatten().filter_map(|x| self.ficha(&x.file_name().to_string_lossy()).ok()).collect();
         v.sort_by_key(|f| f.nome.to_lowercase());
         v
@@ -465,6 +475,7 @@ impl Biblioteca {
     }
 
     /// Importa uma pasta. Se o áudio está mais para dentro, cada pasta com áudio é uma música.
+    #[cfg(test)]
     pub fn importa(&self, pasta: &Path, aviso: &(dyn Fn(String) + Sync)) -> R<Vec<Ficha>> {
         let mut v = vec![];
         procura(pasta, 3, true, usize::MAX, &mut v);
@@ -481,7 +492,7 @@ impl Biblioteca {
         let pistas = crate::projeto::da_pasta(pasta);
         let id = self.id_livre(&pistas.nome)?;
         // converte numa pasta provisória e só no fim dá o nome certo: fechar no meio não deixa resto
-        let destino = self.raiz.join("musicas").join(format!("{PROVISORIA}{id}"));
+        let destino = self.musicas()?.join(format!("{PROVISORIA}{id}"));
         std::fs::create_dir_all(&destino).map_err(e)?;
         let r = self.converte(&destino, &id, &pistas, crate::projeto::acha(pasta, &arqs), acha_capa(pasta), &arqs, aviso).and_then(|f| {
             let certo = self.pasta(&id)?;
@@ -524,11 +535,11 @@ impl Biblioteca {
         if !p.join("musica.json").is_file() {
             return Err("Essa música não está mais no programa".into());
         }
-        let fora = self.raiz.join("apagadas");
+        let fora = self.casa.agora()?.join("apagadas");
         std::fs::create_dir_all(&fora).map_err(e)?;
         for x in std::fs::read_dir(&fora).map_err(e)?.flatten() {
             // volta ao lugar certo, que é o que aparece na Lixeira
-            let certo = self.raiz.join("musicas").join(x.file_name());
+            let certo = self.musicas()?.join(x.file_name());
             let vai = if !certo.exists() && std::fs::rename(x.path(), &certo).is_ok() { certo } else { x.path() };
             if lixeira(&vai).is_err() {
                 // sem Lixeira ela continua guardada aqui, nunca de volta à biblioteca nem apagada de vez
@@ -552,7 +563,7 @@ impl Biblioteca {
         Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into())
     }
     pub fn volta(&self, id: &str) -> R<Ficha> {
-        let (p, de) = (self.pasta(id)?, self.raiz.join("apagadas").join(id));
+        let (p, de) = (self.pasta(id)?, self.casa.agora()?.join("apagadas").join(id));
         if !de.join("musica.json").is_file() {
             return Err("Essa música não pode mais ser recuperada por aqui. Procure na Lixeira do computador.".into());
         }
@@ -619,7 +630,7 @@ impl Biblioteca {
         let p = self.pasta(&f.id)?;
         let numero = |n: &str| n.split('.').next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
         let ja = std::fs::read_dir(&p).map_err(e)?.flatten().map(|x| numero(&x.file_name().to_string_lossy())).max().unwrap_or(0);
-        let destino = self.raiz.join("musicas").join(format!("{PROVISORIA}{}", f.id));
+        let destino = self.musicas()?.join(format!("{PROVISORIA}{}", f.id));
         std::fs::create_dir_all(&destino).map_err(e)?;
         let r = converte_faixas(&destino, ja, &f.nome, &arqs, aviso).and_then(|v| {
             for (x, _, c) in v {
@@ -866,7 +877,11 @@ fn acha_capa(pasta: &Path) -> Option<PathBuf> {
 
 /// Pasta deixada por uma importação interrompida: só áudio convertido, sem a ficha.
 #[cfg(windows)]
-fn lixeira(p: &Path) -> R<()> {
+pub fn lixeira(p: &Path) -> R<()> {
+    #[cfg(test)]
+    if let Some(l) = p.ancestors().map(|a| a.join("lixeira_de_teste")).find(|l| l.is_dir()) {
+        return std::fs::rename(p, l.join(p.file_name().unwrap_or_default())).map_err(e);
+    }
     #[cfg(test)]
     if p.join("sem_lixeira").exists() {
         return Err("teste".into());
@@ -880,7 +895,11 @@ fn lixeira(p: &Path) -> R<()> {
     if r != 0 || o.fAnyOperationsAborted != 0 || p.exists() { Err(format!("O Windows não deixou apagar a música ({r})")) } else { Ok(()) }
 }
 #[cfg(not(windows))]
-fn lixeira(p: &Path) -> R<()> {
+pub fn lixeira(p: &Path) -> R<()> {
+    #[cfg(test)]
+    if let Some(l) = p.ancestors().map(|a| a.join("lixeira_de_teste")).find(|l| l.is_dir()) {
+        return std::fs::rename(p, l.join(p.file_name().unwrap_or_default())).map_err(e);
+    }
     #[cfg(test)]
     if p.join("sem_lixeira").exists() {
         return Err("teste".into());
@@ -890,7 +909,7 @@ fn lixeira(p: &Path) -> R<()> {
     if !r.status.success() || p.exists() { Err(format!("Não consegui mandar para a Lixeira: {}", String::from_utf8_lossy(&r.stderr).trim())) } else { Ok(()) }
 }
 
-fn so_resto(p: &Path) -> bool {
+pub fn so_resto(p: &Path) -> bool {
     std::fs::read_dir(p).is_ok_and(|d| d.flatten().all(|x| x.path().extension().is_some_and(|e| e == "pcm")))
 }
 

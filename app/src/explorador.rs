@@ -92,12 +92,12 @@ impl Lugares {
 }
 
 #[cfg(windows)]
-fn discos() -> Vec<Lugar> {
+pub fn discos() -> Vec<Lugar> {
     let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
     (0..26u8).filter(|i| n >> i & 1 == 1).map(|i| (b'A' + i) as char).map(|c| Lugar { nome: format!("Disco {c}:"), caminho: format!("{c}:\\").into() }).collect()
 }
 #[cfg(not(windows))]
-fn discos() -> Vec<Lugar> {
+pub fn discos() -> Vec<Lugar> {
     let eu = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
     let mut casas = vec![PathBuf::from("/mnt")];
     if !eu.is_empty() && !eu.contains('/') {
