@@ -25,8 +25,13 @@ pub struct Rede {
     pub erro: Mutex<String>,
 }
 
-const TELA: [(&str, &str, &[u8]); 5] = [
+const TELA: [(&str, &str, &[u8]); 10] = [
     ("/", "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
+    ("/tema.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tema.js")),
+    ("/mesa/index.html", "text/html; charset=utf-8", include_bytes!("../ui/mesa/index.html")),
+    ("/mesa/estilo.css", "text/css; charset=utf-8", include_bytes!("../ui/mesa/estilo.css")),
+    ("/mesa/mesa.js", "text/javascript; charset=utf-8", include_bytes!("../ui/mesa/mesa.js")),
+    ("/mesa/tela.js", "text/javascript; charset=utf-8", include_bytes!("../ui/mesa/tela.js")),
     ("/estilo.css", "text/css; charset=utf-8", include_bytes!("../ui/estilo.css")),
     ("/tela.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tela.js")),
     ("/historico.js", "text/javascript; charset=utf-8", include_bytes!("../ui/historico.js")),
@@ -307,6 +312,17 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
 #[cfg(test)]
 mod teste {
     use super::*;
+    #[test]
+    fn cada_tema_tem_tudo_que_a_pagina_pede() {
+        for (pagina, base) in [("/", "/"), ("/mesa/index.html", "/mesa/")] {
+            let html = std::str::from_utf8(TELA.iter().find(|t| t.0 == pagina).unwrap().2).unwrap();
+            let pede: Vec<String> = ["src=\"", "href=\""].iter().flat_map(|m| html.split(m).skip(1)).map(|x| x.split('"').next().unwrap()).map(|x| x.strip_prefix("../").map_or(format!("{base}{x}"), |y| format!("/{y}"))).collect();
+            assert!(pede.len() >= 5, "{pagina}: {pede:?}");
+            for p in pede {
+                assert!(TELA.iter().any(|t| t.0 == p), "{pagina} pede {p}, que não é servido");
+            }
+        }
+    }
 
     fn pede(porta: u16, linha: &str, cab: &[(&str, &str)], corpo: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", porta)).unwrap();

@@ -1,8 +1,9 @@
 # Compila o programa e o instalador e junta os arquivos da versão em "lancamento". Precisa do Rust e do llvm-mingw no PATH.
+param([ValidatePattern('^lancamento[\w.-]*$')][string]$Pasta = 'lancamento')
 $raiz = $PSScriptRoot
 # tira do programa os caminhos das pastas deste computador
 $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$env:USERPROFILE=~", "--remap-path-prefix=$raiz=multitrack") -join [char]0x1f
-$sai = Join-Path $raiz 'lancamento'
+$sai = Join-Path $raiz $Pasta
 if (Test-Path -LiteralPath $sai) { Remove-Item -LiteralPath $sai -Recurse -Force }
 New-Item -ItemType Directory -Force $sai | Out-Null
 foreach ($p in 'app', 'instalador') {

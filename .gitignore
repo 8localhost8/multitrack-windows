@@ -19,3 +19,7 @@ target/
 # a pasta de cifras da igreja nunca vai para o repositório
 *.pdf
 cifras/
+
+# feitos pelo build.rs a partir de app/telas/tela.js
+/app/ui/tela.js
+/app/ui/mesa/tela.js

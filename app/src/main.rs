@@ -131,8 +131,8 @@ impl Drop for Refazendo<'_> {
 /// então uma não apaga o que a outra ia mostrar.
 struct Niveis {
     ini: Instant,
-    /// (ms, geral, guia, pad, click e depois as faixas)
-    fila: Mutex<VecDeque<(u64, [f32; 4 + GUIA])>>,
+    /// (ms, geral, guia, pad, click e depois as faixas; no fim, os dois lados do geral)
+    fila: Mutex<VecDeque<(u64, [f32; 4 + GUIA], [f32; 2])>>,
 }
 
 impl Niveis {
@@ -147,7 +147,7 @@ impl Niveis {
             *a = le(b);
         }
         let mut g = self.fila.lock().unwrap();
-        g.push_back((self.agora(), q));
+        g.push_back((self.agora(), q, [le(&p.pico_lados[0]), le(&p.pico_lados[1])]));
         if g.len() > 60 {
             g.pop_front();
         }
@@ -157,7 +157,7 @@ impl Niveis {
         // muito à frente: a tela é de antes de o programa reabrir. Pouco à frente: ela não quer medidores agora
         let ate = if ate > self.agora() + 5000 { 0 } else { ate };
         let g = self.fila.lock().unwrap();
-        g.iter().filter(|x| x.0 > ate).map(|x| std::iter::once(x.0).chain(x.1[..4 + n.min(GUIA)].iter().map(|v| (v * 1000.0) as u64)).collect()).collect()
+        g.iter().filter(|x| x.0 > ate).map(|x| std::iter::once(x.0).chain(x.1[..4 + n.min(GUIA)].iter().chain(&x.2).map(|v| (v * 1000.0) as u64)).collect()).collect()
     }
 }
 
@@ -167,6 +167,7 @@ impl App {
         let minhas = vozes::carrega();
         let usa = std::fs::read(bib.raiz.join("voz.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["usa"].as_str().map(str::to_string)).filter(|n| !n.is_empty() && !n.contains(['/', '\\', ':']) && !n.starts_with('.'));
         let jogo = Arc::new(vozes::com_pacote(&minhas, usa.map(|n| bib.raiz.join("guias").join(n)).as_deref()));
+        solta_geral(&bib.raiz);
         let painel = Arc::new(Painel::default());
         painel.mudo.store(std::env::var_os("MULTITRACK_MUDO").is_some(), Relaxed);
         let (tx, rx) = rtrb::RingBuffer::new(256);
@@ -1072,7 +1073,7 @@ fn poe_canais(a: &App, f: &Ficha) {
         Some(x) => poe(GUIA, x.vol, x.ganho, x.mudo, x.lado),
         None => poe(GUIA, n("guiaVol", 0.8), n("guiaGanho", 0.0), aj["guiaMudo"] == true, n("guiaLado", 0.0)),
     }
-    poe(PAD, n("padVol", 0.6), n("padGanho", 0.0), false, 0.0);
+    poe(PAD, n("padVol", 0.6), n("padGanho", 0.0), aj["padMudo"] == true, n("padLado", 0.0));
     let click = |x: &&biblioteca::FaixaInfo| projeto::sem_acento(&x.nome).split(|c: char| !c.is_alphanumeric()).any(|w| w.contains("click") || w.contains("clique") || w.contains("metron") || w == "clk" || w == "clic");
     let on = match f.faixas.iter().find(click) {
         // o click da própria música: o do programa só serve para a contagem
@@ -1089,7 +1090,27 @@ fn poe_canais(a: &App, f: &Ficha) {
         }
     };
     p.click_conta.store(on, Relaxed);
-    p.mestre.store(n("mestre", 0.8).clamp(0.0, 1.0).to_bits(), Relaxed);
+    p.mestre.store(geral(&aj).to_bits(), Relaxed);
+}
+/// O volume geral que vale agora: MUTE ALL cala tudo e DIM abaixa 15 dB, sem mexer no fader. A mesma conta está em `tela.js`.
+fn geral(aj: &Value) -> f32 {
+    let v = aj["mestre"].as_f64().unwrap_or(0.8).clamp(0.0, 1.0) as f32;
+    if aj["mudoGeral"] == true {
+        0.0
+    } else if aj["dim"] == true {
+        v * 0.42
+    } else {
+        v
+    }
+}
+/// O programa nunca abre com o geral ou o pad calados: quem calou pode não estar mais ali.
+fn solta_geral(raiz: &Path) {
+    let p = raiz.join("ajustes.json");
+    let Some(mut v) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
+    if ["mudoGeral", "dim", "padMudo"].iter().any(|k| v[*k] == true) {
+        (v["mudoGeral"], v["dim"], v["padMudo"]) = (json!(false), json!(false), json!(false));
+        let _ = grava(&p, &serde_json::to_vec(&v).unwrap());
+    }
 }
 fn abre_sozinho(a: &App, id: &str, antes: Option<&str>) -> R<()> {
     abre_se(a, id, Some(antes))?;
@@ -3101,6 +3122,15 @@ mod teste {
         web(&a, "saida_som", json!({"aparelho": "Outro", "saida": 0})).unwrap();
         assert_eq!(a.le("ajustes.json"), json!({"aparelho": "Outro", "saida": 0, "contar": 2}));
         assert!(web(&a, "saida_som", json!({"aparelho": "Outro", "saida": 9})).is_err());
+    }
+    #[test]
+    fn mute_all_e_dim_nao_mexem_no_fader_nem_ficam_presos() {
+        let (_c, a, _m) = app("geral");
+        let g = |v: Value| geral(&v);
+        assert_eq!([g(json!({"mestre": 0.5})), g(json!({"mestre": 0.5, "mudoGeral": true, "dim": true})), g(json!({"mestre": 0.5, "dim": true}))], [0.5, 0.0, 0.21]);
+        pc(&a, "salva_ajustes", json!({"v": {"mestre": 0.7, "mudoGeral": true, "dim": true, "padMudo": true}})).unwrap();
+        solta_geral(&a.bib.raiz);
+        assert_eq!(a.le("ajustes.json"), json!({"mestre": 0.7, "mudoGeral": false, "dim": false, "padMudo": false}));
     }
     #[test]
     fn repertorio_com_versao_antiga_e_recusado() {

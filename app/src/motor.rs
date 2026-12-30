@@ -170,6 +170,8 @@ pub struct Painel {
     pub pico: [AtomicU32; MAX_CANAIS],
     pub mestre: AtomicU32,
     pub pico_mestre: AtomicU32,
+    /// esquerda e direita do que sai para a igreja
+    pub pico_lados: [AtomicU32; 2],
     pub repetir: AtomicBool,
     /// compassos de contagem antes de começar: 0, 1 ou 2
     pub contar: AtomicU32,
@@ -217,6 +219,7 @@ impl Default for Painel {
             pico: std::array::from_fn(|_| AtomicU32::new(0)),
             mestre: AtomicU32::new(um),
             pico_mestre: AtomicU32::new(0),
+            pico_lados: std::array::from_fn(|_| AtomicU32::new(0)),
             repetir: AtomicBool::new(false),
             contar: AtomicU32::new(0),
             guias: AtomicBool::new(true),
@@ -1122,6 +1125,7 @@ impl Motor {
                 topo[b] = topo[a];
             }
         }
+        let mut lados = [0f32; 2];
         let antes = self.segura;
         for (g, t) in self.segura.iter_mut().zip(topo) {
             let alvo = if t > TETO { TETO / t } else { 1.0 };
@@ -1132,6 +1136,9 @@ impl Motor {
             for (c, x) in s.iter_mut().enumerate() {
                 *x = suave(*x * (antes[c] + (self.segura[c] - antes[c]) * (i as f32 / 16.0).min(1.0)));
                 pm = pm.max(x.abs());
+                if c < 2 {
+                    lados[c] = lados[c].max(x.abs());
+                }
             }
             if !mudo {
                 if ch == 1 {
@@ -1148,6 +1155,9 @@ impl Motor {
             }
         }
         p.pico_mestre.fetch_max(pm.to_bits(), Relaxed);
+        for (a, v) in p.pico_lados.iter().zip(lados) {
+            a.fetch_max(v.to_bits(), Relaxed);
+        }
         self.t += n as i64;
         for c in self.cabecas.iter_mut() {
             if matches!(c, Some(x) if self.t >= x.acaba()) {
