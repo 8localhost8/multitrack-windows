@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 pub struct Atende {
     /// comando, dados e quem pediu
     pub chama: Arc<dyn Fn(&str, Value, &str) -> R<Value> + Send + Sync>,
-    /// o PDF das cifras, em pedaços, com o nome dele
-    pub envia: Arc<dyn Fn(&mut dyn Read, &str) -> R<Value> + Send + Sync>,
+    /// um arquivo em pedaços: qual envio, o nome dele e para onde vai
+    pub envia: Arc<dyn Fn(&str, &mut dyn Read, &str, &str) -> R<Value> + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -25,7 +25,7 @@ pub struct Rede {
     pub erro: Mutex<String>,
 }
 
-const TELA: [(&str, &str, &[u8]); 10] = [
+const TELA: [(&str, &str, &[u8]); 12] = [
     ("/", "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
     ("/tema.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tema.js")),
     ("/mesa/index.html", "text/html; charset=utf-8", include_bytes!("../ui/mesa/index.html")),
@@ -35,6 +35,8 @@ const TELA: [(&str, &str, &[u8]); 10] = [
     ("/estilo.css", "text/css; charset=utf-8", include_bytes!("../ui/estilo.css")),
     ("/tela.js", "text/javascript; charset=utf-8", include_bytes!("../ui/tela.js")),
     ("/historico.js", "text/javascript; charset=utf-8", include_bytes!("../ui/historico.js")),
+    ("/drumpad.js", "text/javascript; charset=utf-8", include_bytes!("../ui/drumpad.js")),
+    ("/drumpad.css", "text/css; charset=utf-8", include_bytes!("../ui/drumpad.css")),
     ("/icone.png", "image/png", include_bytes!("../icons/icon.png")),
 ];
 
@@ -257,7 +259,12 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
         let acha = |n: &str| cab.iter().skip(1).find_map(|l| l.split_once(':').filter(|x| x.0.eq_ignore_ascii_case(n)).map(|x| x.1.trim().to_string())).unwrap_or_default();
         let (host, origem, eu) = (acha("host"), acha("origin"), acha("x-eu"));
         let tam: u64 = acha("content-length").parse().unwrap_or(0);
-        let pdf = metodo == "POST" && caminho == "/api/cifras_envia";
+        let max = match caminho {
+            "/api/cifras_envia" if metodo == "POST" => crate::pasta::MAIOR,
+            "/api/dp_envia" if metodo == "POST" => crate::drumpad::ENVIO,
+            _ => 0,
+        };
+        let envio = max > 0;
         // tudo isto antes de ler o corpo: site de fora não consegue nem mandar
         let nao = if !host_certo(&host) {
             Some(("403 Forbidden", "Abra pelo endereço que aparece em Ajustes"))
@@ -265,18 +272,18 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
             Some(("403 Forbidden", "Pedido de outro site"))
         } else if caminho.starts_with("/api/") && eu.is_empty() {
             Some(("403 Forbidden", "tela sem nome"))
-        } else if tam > if pdf { crate::pasta::MAIOR } else { 2 << 20 } || !acha("transfer-encoding").is_empty() {
-            Some(("413 Payload Too Large", if pdf { "Esse PDF é grande demais. O limite é 40 MB." } else { "Isso é grande demais" }))
+        } else if tam > if envio { max } else { 2 << 20 } || !acha("transfer-encoding").is_empty() {
+            Some(("413 Payload Too Large", if envio { "Esse arquivo é grande demais. O limite é 40 MB." } else { "Isso é grande demais" }))
         } else {
             None
         };
         if let Some((cod, m)) = nao {
             return recusa(&mut s, &mut le, cod, m);
         }
-        if pdf {
+        if envio {
             // direto da rede para o disco: 40 MB não cabem com folga na memória do notebook
             let mut corpo = Inteiro { de: &mut le, falta: tam };
-            let r = (a.envia)(&mut corpo, &sem_porcento(&acha("x-nome")));
+            let r = (a.envia)(&caminho[5..], &mut corpo, &sem_porcento(&acha("x-nome")), &acha("x-onde"));
             match r {
                 Ok(v) => responde(&mut s, "200 OK", "application/json", v.to_string().as_bytes(), true).and_then(|_| encerra(&mut s, &mut le))?,
                 Err(m) => recusa(&mut s, &mut le, "400 Bad Request", &m)?,
@@ -368,7 +375,7 @@ mod teste {
         let r = Arc::new(Rede::default());
         let a = Atende {
             chama: Arc::new(|c, v, eu| if c == "erra" { Err("não deu".into()) } else { Ok(json!({"c": c, "v": v, "eu": eu})) }),
-            envia: Arc::new(|de, nome| {
+            envia: Arc::new(|_, de, nome, _| {
                 if nome == "não" {
                     return Err("agora não".into());
                 }

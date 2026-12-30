@@ -2,6 +2,7 @@
 //! disco de propósito (as faixas são mapeadas na memória e aquecidas por outra thread).
 //! O relógio é contado em amostras, então salto, guia e click caem exatamente no lugar.
 
+use crate::drumpad::{Amostra, Kit};
 use crate::fonte::Som;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
@@ -151,6 +152,12 @@ pub enum Cmd {
     Pad(Option<Arc<Vec<f32>>>),
     /// outro jogo de vozes guia
     Vozes(Arc<Vec<Vec<f32>>>),
+    /// os sons do drum pad
+    Kit(Arc<Kit>),
+    /// dedo no pad (`true`) ou fora dele
+    Bate(usize, bool),
+    /// cala o drum pad
+    Cala,
 }
 
 /// O que sai do callback para ser descartado fora dele.
@@ -158,7 +165,22 @@ pub enum Lixo {
     Musica(#[allow(dead_code)] Arc<Musica>),
     Pad(#[allow(dead_code)] Arc<Vec<f32>>),
     Vozes(#[allow(dead_code)] Arc<Vec<Vec<f32>>>),
+    Kit(#[allow(dead_code)] Arc<Kit>),
+    Som(#[allow(dead_code)] Arc<Amostra>),
 }
+
+/// Um som do drum pad tocando.
+struct Batida {
+    pad: usize,
+    som: Arc<Amostra>,
+    pos: usize,
+    /// 1 = cheio; ao calar, desce até 0 sem estalo
+    env: f32,
+    some: bool,
+}
+const BATIDAS: usize = 32;
+/// 5 ms para calar
+const SOME: f32 = 1.0 / 240.0;
 
 pub struct Painel {
     pub vol: [AtomicU32; MAX_CANAIS],
@@ -172,6 +194,10 @@ pub struct Painel {
     pub pico_mestre: AtomicU32,
     /// esquerda e direita do que sai para a igreja
     pub pico_lados: [AtomicU32; 2],
+    /// volume do drum pad inteiro, já na curva
+    pub vol_pads: AtomicU32,
+    /// pads que estão repetindo, um bit para cada
+    pub batendo: [AtomicU32; 3],
     pub repetir: AtomicBool,
     /// compassos de contagem antes de começar: 0, 1 ou 2
     pub contar: AtomicU32,
@@ -220,6 +246,8 @@ impl Default for Painel {
             mestre: AtomicU32::new(um),
             pico_mestre: AtomicU32::new(0),
             pico_lados: std::array::from_fn(|_| AtomicU32::new(0)),
+            vol_pads: AtomicU32::new(um),
+            batendo: std::array::from_fn(|_| AtomicU32::new(0)),
             repetir: AtomicBool::new(false),
             contar: AtomicU32::new(0),
             guias: AtomicBool::new(true),
@@ -357,6 +385,9 @@ pub struct Motor {
     fade: f32,
     fade_passo: f32,
     pad: [Option<(Arc<Vec<f32>>, usize, f32, bool)>; 3],
+    kit: Option<Arc<Kit>>,
+    batidas: [Option<Batida>; BATIDAS],
+    ganho_pads: f32,
     /// registro para os testes: (voz, instante)
     #[cfg(test)]
     pub diario: Vec<(usize, i64)>,
@@ -428,6 +459,9 @@ impl Motor {
             fade: 1.0,
             fade_passo: 0.0,
             pad: [None, None, None],
+            kit: None,
+            batidas: std::array::from_fn(|_| None),
+            ganho_pads: 1.0,
             #[cfg(test)]
             diario: Vec::new(),
         }
@@ -880,6 +914,17 @@ impl Motor {
                     self.falas = [None; 24]; // as posições mudam de dono
                     let _ = self.lixo.push(Lixo::Vozes(std::mem::replace(&mut self.vozes, v)));
                 }
+                Cmd::Kit(k) => {
+                    // o que continua no mesmo pad segue tocando; o resto não teria mais como parar
+                    for b in self.batidas.iter_mut().flatten() {
+                        b.some |= !k.sons.get(b.pad).and_then(|s| s.as_ref()).is_some_and(|s| Arc::ptr_eq(s, &b.som));
+                    }
+                    if let Some(k) = self.kit.replace(k) {
+                        let _ = self.lixo.push(Lixo::Kit(k));
+                    }
+                }
+                Cmd::Bate(n, dedo) => self.bate(n, dedo),
+                Cmd::Cala => self.cala_pads(|_| true),
                 Cmd::Pad(p) => {
                     for x in self.pad.iter_mut().flatten() {
                         x.3 = false;
@@ -892,6 +937,90 @@ impl Motor {
                     }
                 }
             }
+        }
+    }
+
+    fn cala_pads(&mut self, quais: impl Fn(usize) -> bool) {
+        for b in self.batidas.iter_mut().flatten().filter(|b| quais(b.pad)) {
+            b.some = true;
+        }
+    }
+    fn bate(&mut self, n: usize, dedo: bool) {
+        let Some(k) = self.kit.as_ref() else { return };
+        let Some(som) = k.sons.get(n).and_then(|s| s.clone()) else { return };
+        let liga = k.jeitos[n].liga.load(Relaxed);
+        let modo = liga & 255;
+        if !dedo {
+            if modo == 2 {
+                self.cala_pads(|p| p == n);
+            }
+            return;
+        }
+        let tocava = self.batidas.iter().flatten().any(|b| b.pad == n && !b.some);
+        let grupo = n / crate::drumpad::PADS;
+        let corta = liga >> 8 & 255 != 0;
+        // o mesmo pad recomeça do início
+        self.cala_pads(|p| p == n || corta && p / crate::drumpad::PADS == grupo);
+        if modo == 1 && tocava {
+            return;
+        }
+        // sem lugar, sai a que tocou há mais tempo
+        let i = self.batidas.iter().position(|b| b.is_none()).unwrap_or_else(|| (0..BATIDAS).max_by_key(|i| self.batidas[*i].as_ref().map_or(0, |b| b.pos)).unwrap_or(0));
+        if let Some(b) = self.batidas[i].replace(Batida { pad: n, som, pos: 0, env: 1.0, some: false }) {
+            let _ = self.lixo.push(Lixo::Som(b.som));
+        }
+    }
+    /// Soma o drum pad. Não passa pelo fade da música.
+    fn toca_pads(&mut self, n: usize, banda: &mut [[f32; 2]; BLOCO], fones: &mut [[f32; 2]; BLOCO]) {
+        let g1 = self.ganho_pads + (f(&self.painel.vol_pads) - self.ganho_pads) * 0.25;
+        let g0 = std::mem::replace(&mut self.ganho_pads, g1);
+        let separado = self.painel.saida.load(Relaxed) == 1;
+        let mut bits = [0u32; 3];
+        if let Some(k) = self.kit.as_ref() {
+            for x in self.batidas.iter_mut() {
+                let Some(b) = x else { continue };
+                let j = &k.jeitos[b.pad];
+                let (vol, liga) = (f(&j.vol), j.liga.load(Relaxed));
+                let lado = if separado { 0.0 } else { f(&j.lado) };
+                let (total, repete) = (b.som.quadros(), liga & 255 == 1);
+                let bus = if liga >> 16 & 255 != 0 { &mut *fones } else { &mut *banda };
+                let mut acabou = false;
+                for (i, o) in bus[..n].iter_mut().enumerate() {
+                    if b.pos >= total {
+                        if !repete {
+                            acabou = true;
+                            break;
+                        }
+                        b.pos = 0;
+                    }
+                    if b.some {
+                        b.env -= SOME;
+                        if b.env <= 0.0 {
+                            acabou = true;
+                            break;
+                        }
+                    }
+                    let c = b.som.canais;
+                    let (e, d) = (b.som.d[b.pos * c] as f32, b.som.d[b.pos * c + c - 1] as f32);
+                    let g = vol * b.env * (g0 + (g1 - g0) * i as f32 / n as f32) / 32767.0;
+                    let (e, d) = vai_para(e * g, d * g, lado);
+                    *o = [o[0] + e, o[1] + d];
+                    b.pos += 1;
+                }
+                if acabou {
+                    if let Some(b) = x.take() {
+                        // só vai para o lixo se for o último dono: o kit já foi trocado
+                        if Arc::strong_count(&b.som) == 1 {
+                            let _ = self.lixo.push(Lixo::Som(b.som));
+                        }
+                    }
+                } else if repete && !b.some {
+                    bits[b.pad / 32] |= 1 << (b.pad % 32);
+                }
+            }
+        }
+        for (a, v) in self.painel.batendo.iter().zip(bits) {
+            a.store(v, Relaxed);
         }
     }
 
@@ -1089,6 +1218,7 @@ impl Motor {
                 }
             }
         }
+        self.toca_pads(n, &mut banda, &mut fones);
         // saída
         let gm = f(&p.mestre);
         // 80% = volume original, como nas faixas; acima disso o limitador segura os picos

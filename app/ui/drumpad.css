@@ -1,0 +1,36 @@
+/* drum pad: 3 pads finos em cima e 6 grandes, do celular em pé ao monitor */
+#dp{position:fixed;inset:0;z-index:26;display:flex;flex-direction:column;gap:10px;background:var(--fundo);color:var(--texto);padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));font-size:15px;touch-action:manipulation}
+#dp header{display:flex;gap:8px;align-items:center;flex:none}#dp button{min-height:46px;padding:0 14px;font-weight:600;border-radius:6px;background:var(--neutro);white-space:nowrap}
+#dp .dpNome{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;min-width:90px}#dp .dpToca{min-width:84px}#dp .dpVol{flex:1;display:flex;align-items:center;gap:10px;min-width:90px;max-width:420px;margin-left:auto}#dp .dpVol span{color:var(--fraco);font-weight:600}#dp input[type=range]{flex:1;min-width:0;height:44px;accent-color:var(--ciano)}
+#dp [aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--cianotx)}
+.dpGrupos{display:flex;gap:6px;overflow-x:auto;flex:none;scrollbar-width:none}.dpGrupos::-webkit-scrollbar{display:none}#dp .dpGrupos button{flex:1 0 auto;min-width:84px}.dpGrupos small{color:var(--fraco)}.dpGrupos .toca::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--verde);margin-left:8px}
+.dpGrade{flex:1;min-height:0;width:100%;max-width:1700px;margin:0 auto;display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(44px,1fr) minmax(0,2.6fr) minmax(0,2.6fr)}
+#dp .dpPad{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:0;padding:8px;border-radius:12px;overflow:hidden;white-space:normal;touch-action:none;-webkit-touch-callout:none;background:color-mix(in srgb,var(--c) 26%,var(--neutro));border:2px solid var(--c)}
+.dpPad b{font-size:clamp(14px,2.4vmin,26px);line-height:1.15;text-align:center;overflow-wrap:anywhere;pointer-events:none}.dpPad.fino b{font-size:clamp(13px,2vmin,20px)}.dpPad small{font-size:clamp(11px,1.6vmin,15px);opacity:.75;pointer-events:none}.dpPad i{display:none}
+#dp .dpPad:hover{filter:none}#dp .dpPad.on,#dp .dpPad.toca{background:var(--c);color:#111}#dp .dpPad.toca{animation:dpPulsa 1s infinite}@keyframes dpPulsa{50%{filter:brightness(.78)}}
+#dp .dpPad.vazio{background:none;border:2px dashed var(--linha);color:var(--fraco)}#dp.ed .dpPad:not(.vazio){border-style:dashed}
+.dpCores{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:4px 0 14px}.dpCores button{min-height:40px;border-radius:6px}.dpCores [aria-pressed=true]{box-shadow:0 0 0 2px var(--fundo),0 0 0 5px var(--texto)}
+dialog input[type=range]{width:100%;height:40px;accent-color:var(--ciano)}
+.dpAceso{color:var(--verde)!important}
+/* deitado e baixo: celular */
+@media(max-height:520px){#dp{gap:6px;font-size:14px}#dp button{min-height:38px;padding:0 10px}.dpGrade{gap:7px;grid-template-rows:minmax(36px,1fr) minmax(0,2.2fr) minmax(0,2.2fr)}}
+@media(max-width:620px){#dp header{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto}#dp .dpVol{grid-area:2/1/3/4;max-width:none;margin:0}#dp header>:last-child{grid-area:2/4}#dp button{padding:0 10px}}
+@media(prefers-reduced-motion:reduce){#dp .dpPad.toca{animation:none}}
+
+/* tema da mesa: borracha com luz por baixo, num painel de metal */
+#dp.mesa{color:#eee;background:repeating-linear-gradient(90deg,#fff0 0 2px,#ffffff06 2px 3px,#0000 3px 6px),linear-gradient(#34383d,#23262a 30%,#17191c)}
+.mesa#dp header{margin:-10px -12px 0;padding:8px 12px;color:#17191b;border-bottom:2px solid #0b0c0d;background:repeating-linear-gradient(90deg,#fff0 0 3px,#ffffff0a 3px 4px,#0000 4px 7px,#00000008 7px 8px),linear-gradient(#6b6b6b,#bdbdbd 25%,#e6e6e6 42%,#b4b4b4 62%,#7c7d7d)}.mesa#dp .dpVol span{color:#17191b}
+.mesa#dp header button,.mesa#dp .dpGrupos button{color:#eceded;border:1px solid #0c0c0c;border-radius:5px;background:linear-gradient(#5a5e62,#3a3d40 48%,#2b2d30 52%,#34373a);box-shadow:inset 0 1px 0 #ffffff40,0 1px 2px #000a;text-shadow:0 1px 1px #000}.mesa#dp header [aria-pressed=true],.mesa#dp .dpGrupos [aria-pressed=true]{background:linear-gradient(#1c6f78,#2b929d 50%,#1f7b85);box-shadow:inset 0 2px 5px #0007,0 0 9px #35d6d666}
+.mesa .dpGrade{padding:14px;border-radius:12px;background:linear-gradient(#0c0d0f,#15171a);box-shadow:inset 0 3px 12px #000,0 1px 0 #ffffff22}
+.mesa#dp .dpPad{border:0;color:#e8e8e8;background:radial-gradient(120% 90% at 50% 0,#55595d,#33363a 45%,#232528);box-shadow:inset 0 2px 1px #ffffff30,inset 0 -5px 9px #0009,0 0 0 2px #000,0 0 10px 2px color-mix(in srgb,var(--c) 75%,#0000),0 4px 6px #000;text-shadow:0 1px 2px #000}
+.mesa .dpPad i{display:block;position:absolute;top:9px;left:50%;width:34%;height:5px;margin-left:-17%;border-radius:3px;background:var(--c);box-shadow:0 0 7px color-mix(in srgb,var(--c) 70%,#0000)}
+.mesa#dp .dpPad.on,.mesa#dp .dpPad.toca{color:#fff;background:radial-gradient(90% 90% at 50% 45%,color-mix(in srgb,var(--c) 88%,#fff),color-mix(in srgb,var(--c) 70%,#222) 70%,color-mix(in srgb,var(--c) 45%,#111));box-shadow:inset 0 3px 8px #0008,0 0 0 2px #000,0 0 26px 5px var(--c)}.mesa .dpPad.on i,.mesa .dpPad.toca i{background:#fff;box-shadow:0 0 10px #fff}
+.mesa#dp .dpPad.vazio{border:0;color:#8d9296;background:linear-gradient(#222427,#1a1c1e);box-shadow:inset 0 2px 7px #000c,0 0 0 2px #000}.mesa .dpPad.vazio i{background:#2b2e31;box-shadow:none}.mesa#dp.ed .dpPad{outline:2px dashed #ffffff40;outline-offset:-7px}
+.dpMetal svg{stroke:#eceded}
+
+/* biblioteca de configurações, nos dois temas */
+.nuvemItem{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--linha)}.nuvemItem>div{flex:1;min-width:0}.nuvemItem b{display:block;overflow-wrap:anywhere}.nuvemItem small{color:var(--fraco);font-size:13px;font-weight:400;margin-top:2px}.nuvemItem button{min-height:44px;font-weight:600;flex:none}.nuvemItem .igual{color:var(--fraco);font-weight:600;flex:none}dialog .erro button{min-height:40px;margin:6px 0}.passos{padding-left:20px;color:var(--fraco)}.passos li{margin:5px 0;line-height:1.35;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+
+/* no drum pad, o aviso vem em cima: embaixo ficam os pads grandes */
+.comDp #aviso{bottom:auto;top:10px;transform:translate(-50%,-160px);pointer-events:none}.comDp #aviso.on{transform:translate(-50%,0)}.comDp #aviso button{pointer-events:auto}
+@media(max-height:520px){.mesa .dpPad i{top:4px;height:3px}.mesa#dp .dpPad.fino{padding:9px 8px 3px}.mesa .dpGrade{padding:10px}}

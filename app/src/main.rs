@@ -5,6 +5,7 @@ mod biblioteca;
 mod cifra;
 mod compacto;
 mod config;
+mod drumpad;
 mod escuta;
 mod explorador;
 mod fala;
@@ -13,6 +14,7 @@ mod fonte;
 mod holy;
 mod lugar;
 mod motor;
+mod nuvem;
 mod pasta;
 mod projeto;
 mod rede;
@@ -100,6 +102,8 @@ struct App {
     /// músicas antigas cujos áudios apareceram na última procura
     achadas: Mutex<Vec<biblioteca::Achada>>,
     holy: Arc<holy::Holy>,
+    dp: drumpad::Mesa,
+    nuvem: nuvem::Nuvem,
 }
 
 #[derive(Clone)]
@@ -177,7 +181,7 @@ impl App {
         compacto::limpa(&bib.raiz);
         let pasta = pasta::guardada(&bib.raiz.join("cifras")).map(Arc::new);
         let sem_hd = AtomicBool::new(bib.casa.agora().is_err());
-        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), copias: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default() };
+        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), copias: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default(), dp: Default::default(), nuvem: Default::default() };
         Ok((a, motor, lx))
     }
     fn vez(&self) -> R<Vez> {
@@ -353,7 +357,8 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         "aparelho": *a.ctl.aberto.lock().unwrap(), "canais": a.ctl.canais.load(Relaxed),
         "erro": *a.ctl.erro.lock().unwrap(), "blocos": p.blocos.load(Relaxed), "piorUs": p.pior_us.load(Relaxed),
         "rev": rev, "outros": outros, "cifraV": aberta.as_ref().map(|x| x.2), "importou": *a.importou.lock().unwrap(), "id": aberta.map(|x| x.0), "ocupada": a.ocupada(eu), "progresso": *a.progresso.lock().unwrap(),
-        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "agenda": *a.agenda.lock().unwrap(), "copias": *a.copias.lock().unwrap(), "semHD": a.sem_hd.load(Relaxed)
+        "repetir": p.repetir.load(Relaxed), "tomPad": a.pad.load(Relaxed), "holy": *a.holy.erro.lock().unwrap(), "rede": a.rede.on(), "agenda": *a.agenda.lock().unwrap(), "copias": *a.copias.lock().unwrap(), "semHD": a.sem_hd.load(Relaxed),
+        "dpV": a.dp.versao.load(Relaxed), "batendo": p.batendo.iter().map(|x| x.load(Relaxed)).collect::<Vec<_>>(), "nuvem": *a.nuvem.erro.lock().unwrap()
     })
 }
 
@@ -1772,7 +1777,10 @@ fn da_rede(a: &Arc<App>) -> rede::Atende {
             sem_nome(eu)?;
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| executa(&b, c, v, eu))).unwrap_or(Err(DEFEITO.into()))
         }),
-        envia: Arc::new(move |de, nome| {
+        envia: Arc::new(move |qual, de, nome, onde| {
+            if qual == "dp_envia" {
+                return drumpad::recebe(&c, de, nome, onde);
+            }
             let r = nova_pasta(&c, de, nome);
             anota_feito(&c, "cifras_envia", "", &r);
             c.avisa_telas("");
@@ -1831,7 +1839,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "religa" | "antigas_troca") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -1943,6 +1951,24 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             let mut i: config::Item = le(&v, "item").map_err(|_| CONFIG_RUIM)?;
             i.confere()?;
             config_usa(a, &id_pedido, &i, le(&v, "quais")?)
+        }
+        "nuvem" => Ok(nuvem::info(a)),
+        "nuvem_liga" => nuvem::liga(a, le(&v, "ligado")?, v["repo"].as_str().unwrap_or(""), v["nome"].as_str().unwrap_or(""), v["token"].as_str()),
+        "nuvem_lista" => nuvem::lista(a, v["guardada"] != true),
+        "nuvem_usa" => {
+            a.livre(eu)?;
+            nuvem::usa(a, &id_pedido, &le::<String>(&v, "sha")?, le(&v, "quais")?)
+        }
+        "dp" => drumpad::mostra(a),
+        "dp_bate" => drumpad::bate(a, le(&v, "n")?, le(&v, "dedo")?).map(|_| Value::Null),
+        "dp_cala" => a.manda(Cmd::Cala).map(|_| Value::Null),
+        "dp_vol" => drumpad::volume(a, le(&v, "vol")?, v["fim"] == true),
+        "dp_salva" => drumpad::muda(a, le(&v, "v")?),
+        "dp_som" => {
+            let c: Vec<String> = le(&v, "caminhos")?;
+            let c = if local { a.nomes_certos(c)? } else { c.iter().map(|x| explorador::confere(&a.leituras, &a.lugares(), x)).collect::<R<_>>()? };
+            let c: Vec<(PathBuf, String)> = c.into_iter().map(|p| (p.clone(), p.file_name().unwrap_or_default().to_string_lossy().into())).collect();
+            drumpad::poe(a, le(&v, "preset")?, le(&v, "grupo")?, le(&v, "pad")?, &c)
         }
         "config_desfaz" => {
             a.livre(eu)?;
@@ -2355,6 +2381,7 @@ fn main() {
             #[cfg(windows)]
             troca::avisa(a.clone());
             sistema::cuida(a.clone());
+            nuvem::cuida(a.clone());
             app.manage(a.clone());
             std::thread::spawn(move || {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepara(&a)));
@@ -3469,5 +3496,211 @@ mod teste {
         assert!(pc(&a, "pasta_padrao", json!({"caminho": c.0.join("fora").to_string_lossy()})).is_err());
         assert_eq!(pc(&a, "pasta_padrao", json!({"caminho": ""})).unwrap()["caminho"], "");
         assert_eq!(web(&a, "pastas", json!({})).unwrap()["caminho"], "");
+    }
+
+    /// Um GitHub de mentira: um repositório na memória, com a mesma conversa do de verdade.
+    fn github() -> (String, Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>, Arc<AtomicBool>) {
+        use base64::Engine;
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let onde = format!("http://{}", l.local_addr().unwrap());
+        let (tem, publico) = (Arc::new(Mutex::new(std::collections::BTreeMap::<String, Vec<u8>>::new())), Arc::new(AtomicBool::new(false)));
+        let (t, pu) = (tem.clone(), publico.clone());
+        let sha = |b: &[u8]| { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() };
+        std::thread::spawn(move || for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut le = std::io::BufReader::new(s.try_clone().unwrap());
+            loop {
+                let mut cab = vec![];
+                loop {
+                    let mut l = String::new();
+                    if le.read_line(&mut l).unwrap_or(0) == 0 || l.trim().is_empty() { break; }
+                    cab.push(l.trim().to_string());
+                }
+                let Some(p) = cab.first().cloned() else { break };
+                let acha = |n: &str| cab.iter().find_map(|l| l.to_lowercase().starts_with(n).then(|| l[n.len()..].trim().to_string())).unwrap_or_default();
+                let mut corpo = vec![0; acha("content-length:").parse().unwrap_or(0)];
+                le.read_exact(&mut corpo).unwrap();
+                let (met, cam) = (p.split(' ').next().unwrap(), p.split(' ').nth(1).unwrap());
+                let mut t = t.lock().unwrap();
+                let (cod, r): (u16, Vec<u8>) = if acha("authorization:") != "Bearer chave_boa" {
+                    (401, b"{}".to_vec())
+                } else if cam == "/repos/a/b" {
+                    (200, json!({"private": !pu.load(Relaxed)}).to_string().into())
+                } else if let Some(c) = cam.strip_prefix("/repos/a/b/contents/") {
+                    let ha = t.get(c).map(|b| sha(b));
+                    if met == "GET" {
+                        ha.map_or((404, b"{}".to_vec()), |h| (200, json!({"sha": h}).to_string().into()))
+                    } else {
+                        let v: Value = serde_json::from_slice(&corpo).unwrap();
+                        if ha.as_deref() != v["sha"].as_str() {
+                            (if v["sha"].is_null() { 422 } else { 409 }, b"{}".to_vec())
+                        } else {
+                            let b = base64::engine::general_purpose::STANDARD.decode(v["content"].as_str().unwrap()).unwrap();
+                            let h = sha(&b);
+                            t.insert(c.into(), b);
+                            (201, json!({"content": {"sha": h}}).to_string().into())
+                        }
+                    }
+                } else if cam == "/repos/a/b/git/trees/HEAD:musicas" {
+                    let v: Vec<Value> = t.iter().filter_map(|(k, b)| Some(json!({"path": k.strip_prefix("musicas/")?, "sha": sha(b)}))).collect();
+                    (200, json!({"tree": v}).to_string().into())
+                } else if let Some(h) = cam.strip_prefix("/repos/a/b/git/blobs/") {
+                    t.values().find(|b| sha(b) == h).map_or((404, vec![]), |b| (200, b.clone()))
+                } else {
+                    (404, b"{}".to_vec())
+                };
+                s.write_all(format!("HTTP/1.1 {cod} X\r\nContent-Length: {}\r\n\r\n", r.len()).as_bytes()).and_then(|_| s.write_all(&r)).unwrap();
+            }
+        });
+        (onde, tem, publico)
+    }
+    #[test]
+    fn biblioteca_sobe_sozinha_e_so_aceita_a_mesma_gravacao() {
+        let (onde, tem, publico) = github();
+        std::env::set_var("MULTITRACK_NUVEM", onde);
+        // a mesma gravação nos dois computadores, com nomes diferentes, e outra só na igreja
+        let faz = |lugar: &str, nome: &str, hz: i32, seg: usize| {
+            let (c, a, m) = app(lugar);
+            let p = c.0.join("lugar").join(nome);
+            std::fs::create_dir_all(&p).unwrap();
+            for (n, k) in [("Baixo", 1), ("Voz", 2)] {
+                let d: Vec<f32> = (0..48000 * seg).map(|i| if (i / 24000) as i32 % (hz + k) == 0 { 0.5 } else { 0.02 }).collect();
+                crate::fonte::teste::wav(&p.join(format!("{n}.wav")), 48000, 1, 16, &d);
+            }
+            let id = pc(&a, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+            (c, a, m, id)
+        };
+        let (_c, casa, _m, da_casa) = faz("nuvem-casa", "Emaús", 3, 20);
+        let (_d, igreja, _n, da_igreja) = faz("nuvem-igreja", "Emaus ao vivo", 3, 20);
+        let (_e, outro, _o, errada) = faz("nuvem-outro", "Emaús", 5, 13);
+        let marca = |a: &App, id: &str, nome: &str| {
+            let mut f = a.bib.ficha(id).unwrap();
+            f.bpm = 120.0;
+            f.partes = vec![Parte { nome: nome.into(), ini: 0 }];
+            a.bib.salva(&f).unwrap();
+        };
+        marca(&casa, &da_casa, "Refrão");
+        let ja = Duration::ZERO;
+        assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 0, "desligada não envia");
+        let liga = |a: &Arc<App>, nome: &str, chave: &str| web(a, "nuvem_liga", json!({"ligado": true, "repo": "https://github.com/a/b", "nome": nome, "token": chave}));
+        assert!(liga(&casa, "Casa", "chave_velha").unwrap_err().contains("não aceitou a chave"));
+        assert!(liga(&casa, "Casa", "x\"\nurl=").is_err() && liga(&casa, "", "chave_boa").is_err());
+        publico.store(true, Relaxed);
+        assert!(liga(&casa, "Casa", "chave_boa").unwrap_err().contains("público"));
+        publico.store(false, Relaxed);
+        assert!(!liga(&casa, "Casa", "chave_boa").unwrap().to_string().contains("chave_boa"), "a chave voltou para a tela");
+        for (a, n) in [(&igreja, "Igreja"), (&outro, "Outro")] {
+            liga(a, n, "chave_boa").unwrap();
+        }
+        // só depois de assentar, e uma vez só
+        assert_eq!(nuvem::sobe(&casa, Duration::from_secs(60)).unwrap(), 0);
+        assert_eq!((nuvem::sobe(&casa, ja).unwrap(), nuvem::sobe(&casa, ja).unwrap()), (1, 0));
+        // volume não é configuração
+        let mut f = casa.bib.ficha(&da_casa).unwrap();
+        f.faixas[0].mudo = true;
+        casa.bib.salva(&f).unwrap();
+        assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 0);
+        let v = web(&igreja, "nuvem_lista", json!({})).unwrap();
+        let x = &v["itens"][0];
+        assert!(x["computador"] == "Casa" && x["meu"] == false && x["aqui"][0]["id"] == da_igreja.as_str() && x["aqui"][0]["igual"] == false, "{v}");
+        let quais = json!({"partes": true, "guias": true, "cifra": true});
+        let usa = |a: &Arc<App>, id: &str, sha: &Value| web(a, "nuvem_usa", json!({"id": id, "sha": sha, "quais": quais}));
+        usa(&igreja, &da_igreja, &x["sha"]).unwrap();
+        assert_eq!(igreja.bib.ficha(&da_igreja).unwrap().partes[0].nome, "Refrão");
+        assert!(web(&igreja, "nuvem_lista", json!({})).unwrap()["itens"].as_array().unwrap().iter().all(|x| x["aqui"][0]["igual"] == true));
+        // outra gravação, mesmo com o nome igual: erro, e nada muda
+        let v = web(&outro, "nuvem_lista", json!({})).unwrap();
+        assert!(v["itens"][0]["aqui"].as_array().unwrap().is_empty());
+        let e = usa(&outro, &errada, &v["itens"][0]["sha"]).unwrap_err();
+        assert!(e.contains("impressão digital"), "{e}");
+        assert!(outro.bib.ficha(&errada).unwrap().partes.is_empty());
+        assert!(usa(&outro, &errada, &json!("../../ajustes")).is_err());
+        // os dois mudam a mesma música: cada um no seu arquivo, nenhum se perde
+        marca(&casa, &da_casa, "Ponte");
+        marca(&igreja, &da_igreja, "Final");
+        assert_eq!((nuvem::sobe(&casa, ja).unwrap(), nuvem::sobe(&igreja, ja).unwrap()), (1, 1));
+        let t = tem.lock().unwrap().iter().filter(|x| x.0.starts_with("musicas/")).map(|x| String::from_utf8_lossy(x.1).to_string()).collect::<Vec<_>>();
+        assert!(t.len() == 2 && t.iter().any(|x| x.contains("Ponte")) && t.iter().any(|x| x.contains("Final")), "{}", t.len());
+        // perdeu a anotação do que já enviou: acerta sozinho, sem criar outro arquivo
+        std::fs::remove_file(casa.arq("nuvem_foi.json")).unwrap();
+        marca(&casa, &da_casa, "Solo");
+        assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 1);
+        assert_eq!(tem.lock().unwrap().iter().filter(|x| x.0.starts_with("musicas/")).count(), 2);
+        // sem internet: mostra o que já tinha
+        std::env::set_var("MULTITRACK_NUVEM", "http://127.0.0.1:1");
+        marca(&igreja, &da_igreja, "Intro");
+        assert!(nuvem::sobe(&igreja, ja).is_err());
+        let v = web(&igreja, "nuvem_lista", json!({})).unwrap();
+        assert!(v["erro"] == "Sem internet agora" && v["itens"].as_array().unwrap().len() == 2, "{v}");
+    }
+
+    #[test]
+    fn drum_pad_guarda_presets_e_sons() {
+        let (c, a, mut m) = app("drumpad");
+        let lugar = c.0.join("lugar");
+        let mut anda = |s: f64| {
+            let (mut t, mut o) = (0f32, vec![0f32; 960]);
+            for _ in 0..(s * 100.0) as usize {
+                m.preenche(&mut o, 2);
+                t = o.iter().fold(t, |a, v| a.max(v.abs()));
+            }
+            t
+        };
+        a.painel.mudo.store(false, Relaxed);
+        // a bateria de fábrica já toca, até para quem não abriu a tela
+        web(&a, "dp_bate", json!({"n": 6, "dedo": true})).unwrap();
+        assert!(anda(0.1) > 0.05);
+        let v = web(&a, "dp", json!({})).unwrap();
+        assert_eq!((v["presets"][0]["grupos"][0]["pads"].as_array().unwrap().len(), &v["presets"][0]["grupos"][0]["pads"][6]["nome"]), (9, &json!("Bumbo")));
+        let quantos = |a: &App| std::fs::read_dir(a.arq("drumpad")).unwrap().count();
+        assert_eq!(quantos(&a), 9);
+        // 10 grupos é o máximo; tela atrasada não passa por cima
+        let mut n = v.clone();
+        n["presets"][0]["grupos"] = json!((0..12).map(|i| json!({"nome": format!("G{i}")})).collect::<Vec<_>>());
+        let v2 = web(&a, "dp_salva", json!({"v": n})).unwrap();
+        assert_eq!(v2["presets"][0]["grupos"].as_array().unwrap().len(), 10);
+        assert!(web(&a, "dp_salva", json!({"v": v})).unwrap_err().contains("Outra tela"));
+        // vários áudios enchem os pads seguintes, e o do pendrive pode sumir depois
+        som(&lugar.join("Loop_1.wav"));
+        crate::fonte::teste::wav(&lugar.join("Efeito.wav"), 44100, 2, 16, &vec![0.4; 44100]);
+        let v = web(&a, "dp_som", json!({"preset": 0, "grupo": 9, "pad": 7, "caminhos": [lugar.join("Loop_1.wav"), lugar.join("Efeito.wav"), lugar.join("Loop_1.wav")]})).unwrap();
+        let p = &v["presets"][0]["grupos"][9]["pads"];
+        assert!(p[7]["nome"] == "Loop 1" && p[8]["nome"] == "Efeito" && p[0]["som"] == "", "{p}");
+        std::fs::remove_file(lugar.join("Efeito.wav")).unwrap();
+        anda(1.0);
+        web(&a, "dp_bate", json!({"n": 89, "dedo": true})).unwrap();
+        assert!(anda(0.1) > 0.2);
+        web(&a, "dp_cala", json!({})).unwrap();
+        anda(0.1);
+        // volume zero vale na hora, sem recarregar
+        web(&a, "dp_vol", json!({"vol": 0.0, "fim": true})).unwrap();
+        anda(0.2);
+        web(&a, "dp_bate", json!({"n": 89, "dedo": true})).unwrap();
+        assert!(anda(0.1) < 0.001);
+        // áudio longo, mudo, estragado ou de fora do explorador não entra
+        crate::fonte::teste::wav(&lugar.join("Longo.wav"), 48000, 1, 16, &vec![0.1; 48000 * 62]);
+        crate::fonte::teste::wav(&lugar.join("Mudo.wav"), 48000, 1, 16, &vec![0.0; 48000]);
+        std::fs::write(lugar.join("Ruim.mp3"), b"nada disso").unwrap();
+        for n in ["Longo.wav", "Mudo.wav", "Ruim.mp3", "Sumiu.wav"] {
+            assert!(web(&a, "dp_som", json!({"preset": 0, "grupo": 0, "pad": 0, "caminhos": [lugar.join(n)]})).is_err(), "{n}");
+        }
+        // mandado pelo tablet
+        let b = std::fs::read(lugar.join("Loop_1.wav")).unwrap();
+        let v = (da_rede(&a).envia)("dp_envia", &mut &b[..], "Do tablet.wav", "0-3-2").unwrap();
+        assert_eq!(v["presets"][0]["grupos"][3]["pads"][2]["nome"], "Do tablet");
+        assert!((da_rede(&a).envia)("dp_envia", &mut &b[..], "x.exe", "0-3-2").is_err() && (da_rede(&a).envia)("dp_envia", &mut &b[..], "x.wav", "0-99-2").is_err());
+        assert!(!std::fs::read_dir(&a.bib.raiz).unwrap().flatten().any(|x| x.file_name().to_string_lossy().starts_with("chegando")));
+        // reabrir: está tudo lá e os sons sem dono saíram
+        let (b, _m2, _) = App::novo(a.bib.raiz.clone()).unwrap();
+        let b = Arc::new(b);
+        let w = web(&b, "dp", json!({})).unwrap();
+        assert_eq!((w["versao"].as_u64(), &w["presets"]), (v["versao"].as_u64(), &v["presets"]));
+        assert_eq!(quantos(&b), 2);
+        // arquivo estragado não é trocado por um vazio
+        std::fs::write(b.arq("drumpad.json"), b"{estragado").unwrap();
+        let (d, _m3, _) = App::novo(b.bib.raiz.clone()).unwrap();
+        assert!(web(&Arc::new(d), "dp", json!({})).is_err());
+        assert_eq!(std::fs::read(b.arq("drumpad.json")).unwrap(), b"{estragado");
     }
 }

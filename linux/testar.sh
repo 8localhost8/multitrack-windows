@@ -13,7 +13,7 @@ for c in Xvfb curl jq ss python3 pdftotext; do command -v "$c" >/dev/null || { e
 
 t="$(realpath "$(mktemp -d)")"
 casa="$t/casa"; fora="$t/fora"; pasta="$casa/Documentos/Multitrack"; m="$casa/Músicas"
-app=""; tela=""
+app=""; tela=""; gh=""
 fecha() { # só o que este teste abriu
   if [ -n "$app" ]; then
     kill "$app" 2>/dev/null
@@ -24,12 +24,16 @@ fecha() { # só o que este teste abriu
 limpa() {
   fecha
   [ -n "$tela" ] && kill "$tela" 2>/dev/null
+  [ -n "$gh" ] && kill "$gh" 2>/dev/null
   chmod -R u+rwX "$t" 2>/dev/null
   if [ -n "${MANTEM:-}" ]; then echo "Pasta do teste: $t"; else rm -rf "$t"; fi
   [ -n "${hdx:-}" ] && rm -rf "$hdx"
 }
 trap limpa EXIT
 trap 'exit 130' INT TERM
+
+python3 "$aqui/github-falso.py" "$t/porta-gh" >"$t/gh.txt" 2>&1 & gh=$!
+for _ in $(seq 50); do [ -s "$t/porta-gh" ] && break; sleep 0.1; done
 
 bons=0; ruins=0
 bom() { bons=$((bons + 1)); echo "  ok    $1"; }
@@ -68,8 +72,8 @@ abre_programa() { # espera a porta por até 30 s; sem porta, devolve erro
   ( cd "$t" && exec env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
     HOME="$casa" XDG_CONFIG_HOME="$casa/.config" XDG_DATA_HOME="$casa/.local/share" XDG_CACHE_HOME="$casa/.cache" \
     GDK_BACKEND=x11 NO_AT_BRIDGE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
-    https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 \
-    MULTITRACK_PASTA="$pasta" MULTITRACK_MUDO=1 MULTITRACK_LACO=1 MULTITRACK_ATUALIZACAO="$t/atualizacao.txt" "$prog" ) >>"$t/saida" 2>&1 &
+    https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 no_proxy=127.0.0.1 \
+    MULTITRACK_PASTA="$pasta" MULTITRACK_MUDO=1 MULTITRACK_LACO=1 MULTITRACK_ATUALIZACAO="$t/atualizacao.txt" MULTITRACK_NUVEM="http://127.0.0.1:$(cat "$t/porta-gh")" "$prog" ) >>"$t/saida" 2>&1 &
   app=$!; porta=""
   local ate=$((SECONDS + 30))
   while [ "$SECONDS" -lt "$ate" ] && kill -0 "$app" 2>/dev/null; do
@@ -498,6 +502,36 @@ vale "importa a cifra" '.quais.cifra == true and .quais.partes == false'
 le_cifra; vale "a cifra do arquivo entrou" '.cifra.texto | contains("verso do arquivo")'
 pede config_desfaz "$(corpo --arg i "$id" '{id: $i}')"; le_cifra; vale "desfazer traz a de antes" --argjson b "$base" '.cifra.texto == $b'
 pede config_ve '{"item":{"nome":"x"}}'; nega "arquivo estragado é recusado"
+
+# ---------- biblioteca no GitHub, com um GitHub de mentira
+parte "Biblioteca de configurações"
+pede nuvem; vale "começa desligada e já sabe o repositório" '.ligado == false and .temToken == false and (.repo | contains("multitrack-biblioteca"))'
+pede nuvem_liga '{"ligado":true,"nome":"Teste","repo":"a/b","token":"errada"}'; nega "chave errada não liga"
+if grep -q "não aceitou a chave" <<<"$resp"; then bom "e diz que o problema é a chave"; else ruim "e diz que o problema é a chave" "$resp"; fi
+pede nuvem_liga '{"ligado":true,"nome":"Teste","repo":"a/b","token":"chave_boa"}'; if deu; then bom "liga com a chave certa"; else ruim "liga com a chave certa" "$cod $resp"; fi
+pede nuvem; if deu && ! grep -q chave_boa <<<"$resp"; then bom "a chave não volta para as telas"; else ruim "a chave não volta para as telas" "$cod"; fi
+for _ in $(seq 60); do grep -q "PUT musicas/.*--.*multitrack" "$t/gh.txt" && break; sleep 1; done
+if grep -q "PUT musicas/" "$t/gh.txt"; then bom "a configuração sobe sozinha"; else ruim "a configuração sobe sozinha" "$(cat "$t/gh.txt")"; fi
+pede nuvem_lista; vale "a lista traz a música, com a cifra" --arg i "$id" '[.itens[] | select(.tem.cifra and any(.aqui[]; .id == $i))] | length > 0'
+sha="$(q --arg i "$id" 'first(.itens[] | select(.tem.cifra and any(.aqui[]; .id == $i))).sha')"
+pede nuvem_usa "$(corpo --arg i "$pequena" --arg s "$sha" '{id: $i, sha: $s, quais: {cifra: true}}')"; nega "outra gravação dá erro"
+if grep -q "impressão digital" <<<"$resp"; then bom "e o erro diz por quê"; else ruim "e o erro diz por quê" "$resp"; fi
+pede nuvem_usa "$(corpo --arg i "$id" --arg s "$sha" '{id: $i, sha: $s, quais: {cifra: true}}')"; if deu; then bom "a mesma gravação entra"; else ruim "a mesma gravação entra" "$cod $resp"; fi
+pede nuvem_liga '{"ligado":false,"nome":"Teste","repo":"a/b"}'; pede nuvem; vale "desliga" '.ligado == false'
+
+# ---------- drum pad
+parte "Drum pad"
+for f in drumpad.js drumpad.css mesa/index.html; do cru "$url/$f"; if deu && [ -n "$resp" ]; then bom "entrega $f"; else ruim "entrega $f" "$cod"; fi; done
+pede dp; vale "vem com uma bateria de 9 pads" '(.presets[0].grupos[0].pads | length) == 9 and all(.presets[0].grupos[0].pads[]; .som != "")'
+pede dp_salva "$(jq -c '{v: (.presets[0].grupos[0].pads[6].modo = 1 | .presets[0].grupos += [range(20) | {nome: "Mais", pads: []}])}' <<<"$resp")"; vale "no máximo 10 grupos" '(.presets[0].grupos | length) == 10'
+pede dp_bate '{"n":6,"dedo":true}'; sleep 0.5; pede estado; vale "o pad que repete fica tocando" '.batendo[0] == 64'
+pede dp_cala; sleep 0.5; pede estado; vale "parar sons cala" '.batendo == [0,0,0]'
+som="$(find "$musica" -maxdepth 1 -name '*.wav' | sort | head -n1)"
+if [ -n "$som" ]; then
+  head -c 480044 "$som" >"$t/pad.wav"
+  cru -H "x-eu: $eu" -H 'x-nome: Do%20tablet.wav' -H 'x-onde: 0-1-4' --data-binary "@$t/pad.wav" "$url/api/dp_envia"; vale "recebe um áudio do tablet" '.presets[0].grupos[1].pads[4] | .nome == "Do tablet" and .som != ""'
+fi
+cru -H "x-eu: $eu" -H 'x-nome: x.mp3' -H 'x-onde: 0-1-5' --data-binary 'nada' "$url/api/dp_envia"; nega "arquivo que não é áudio é recusado"
 
 # ---------- velocidade: a cifra acompanha
 pede abre "$(corpo --arg i "$pequena" '{id: $i}')"; muda "$pequena" 100 '[]'

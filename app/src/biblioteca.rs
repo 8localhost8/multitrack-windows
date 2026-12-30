@@ -458,6 +458,11 @@ impl Biblioteca {
         v.sort_by_key(|f| f.nome.to_lowercase());
         v
     }
+    /// Quando a ficha de cada música mudou.
+    pub fn mudadas(&self) -> Vec<(String, std::time::SystemTime)> {
+        let Some(d) = self.musicas().ok().and_then(|p| std::fs::read_dir(p).ok()) else { return vec![] };
+        d.flatten().filter_map(|x| Some((x.file_name().to_string_lossy().to_string(), std::fs::metadata(x.path().join("musica.json")).ok()?.modified().ok()?))).collect()
+    }
     /// Os áudios que o programa deixou prontos para esta música, sempre no computador.
     pub fn prontas(&self, id: &str) -> PathBuf {
         self.raiz.join("prontas").join(id)
@@ -1576,6 +1581,23 @@ pub fn decodifica(a: &Path) -> R<(usize, Vec<f32>)> {
         Ok(())
     })?;
     Ok((ch, o))
+}
+
+/// Só até tantos segundos: um arquivo de horas não enche a memória.
+pub fn decodifica_ate(a: &Path, segundos: usize) -> R<(usize, Vec<f32>)> {
+    let mut o = vec![];
+    const CHEGA: &str = "chega";
+    let mut canais = 1;
+    let r = decodifica_em(a, &mut |ch, d| {
+        canais = ch;
+        o.extend_from_slice(d);
+        if o.len() / ch >= segundos * SR as usize { Err(CHEGA.into()) } else { Ok(()) }
+    });
+    match r {
+        Err(e) if e != CHEGA => Err(e),
+        _ if o.is_empty() => Err("Não achei som nesse arquivo".into()),
+        _ => Ok((canais, o)),
+    }
 }
 
 /// O mesmo, em pedaços.

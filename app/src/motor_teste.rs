@@ -790,3 +790,66 @@ fn ganho_aumenta_a_faixa() {
     let db = 20.0 * (c / a).log10();
     assert!((db - 10.0).abs() < 0.3, "{db} dB");
 }
+
+fn kit(sons: &[(usize, usize, crate::drumpad::Pad)]) -> Arc<Kit> {
+    let mut k = Kit { sons: vec![None; crate::drumpad::TODOS], jeitos: (0..crate::drumpad::TODOS).map(|_| Default::default()).collect() };
+    for (n, quadros, p) in sons {
+        k.sons[*n] = Some(Arc::new(Amostra { canais: 1, d: vec![8000; *quadros] }));
+        k.jeitos[*n].poe(p);
+    }
+    Arc::new(k)
+}
+
+#[test]
+fn drum_pad_toca_repete_segura_e_corta() {
+    use crate::drumpad::Pad;
+    let mut b = banco();
+    b.m.painel.saida.store(0, Relaxed);
+    let p = |modo, corta| Pad { vol: 0.8, modo, corta, ..Default::default() };
+    // 0: uma vez, 0,2 s; 1: repete; 2: segura; 3: corta o grupo; 9: outro grupo
+    b.manda(Cmd::Kit(kit(&[(0, 9600, p(0, false)), (1, 4800, p(1, false)), (2, 96000, p(2, false)), (3, 9600, p(0, true)), (9, 480000, p(0, false))])));
+    let anda = |b: &mut Banco, s: f64| {
+        b.som.clear();
+        b.anda(s);
+        // o que sai no fim do trecho
+        b.som[b.som.len() - 200..].iter().fold(0f32, |a, v| a.max(v.abs()))
+    };
+    let bits = |b: &Banco| b.m.painel.batendo[0].load(Relaxed);
+    assert!(anda(&mut b, 0.1) == 0.0);
+    b.manda(Cmd::Bate(0, true));
+    assert!(anda(&mut b, 0.1) > 0.1, "não tocou");
+    b.manda(Cmd::Bate(0, false));
+    assert!(anda(&mut b, 0.05) > 0.1, "uma vez vai até o fim, mesmo sem o dedo");
+    assert!(anda(&mut b, 0.2) == 0.0, "não acabou");
+    // repete até o segundo toque
+    b.manda(Cmd::Bate(1, true));
+    b.manda(Cmd::Bate(1, false));
+    assert!(anda(&mut b, 1.0) > 0.1 && bits(&b) == 2);
+    b.manda(Cmd::Bate(1, true));
+    assert!(anda(&mut b, 0.1) == 0.0 && bits(&b) == 0);
+    // só enquanto segura
+    b.manda(Cmd::Bate(2, true));
+    assert!(anda(&mut b, 0.5) > 0.1);
+    b.manda(Cmd::Bate(2, false));
+    assert!(anda(&mut b, 0.1) == 0.0);
+    // corta o grupo dele, não o outro
+    b.manda(Cmd::Bate(1, true));
+    b.manda(Cmd::Bate(9, true));
+    anda(&mut b, 0.1);
+    b.manda(Cmd::Bate(3, true));
+    assert!(anda(&mut b, 0.4) > 0.1 && bits(&b) == 0, "o outro grupo parou");
+    b.manda(Cmd::Cala);
+    assert!(anda(&mut b, 0.1) == 0.0);
+    // pad vazio, número absurdo e uma chuva de toques não derrubam o som
+    for i in 0..400 {
+        b.manda(Cmd::Bate(if i % 7 == 0 { 9999 } else { i % 90 }, true));
+        if i % 50 == 0 { b.anda(0.002) }
+    }
+    b.anda(0.1);
+    b.manda(Cmd::Cala);
+    // trocar o kit com um pad repetindo cala o que não existe mais
+    b.manda(Cmd::Bate(1, true));
+    b.anda(0.1);
+    b.manda(Cmd::Kit(kit(&[])));
+    assert!(anda(&mut b, 0.1) == 0.0 && bits(&b) == 0);
+}

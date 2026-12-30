@@ -30,6 +30,8 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto, e diz que parte é cada uma. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
 | 🎨 **Temas** | Normal ou **Multitrack UI**, com cara de mesa de som. Em **Ajustes, Tela**. Cada aparelho guarda o seu. |
 | 📤 **Exportar e importar configuração** | Guarda partes, guias e cifra num arquivo pequeno, sem o áudio, para não refazer tudo em outro computador. O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome. Fica no lápis da música e em **Ajustes** |
+| ☁️ **Biblioteca de configurações** | Toda mudança nas partes, guias e cifras sobe sozinha para um repositório **privado** no GitHub. Os outros computadores abrem a biblioteca e adicionam com um toque. Se for de outra gravação, o app não deixa. Em **Ajustes, Biblioteca de configurações**. |
+| 🥁 **Drum pad** | Presets com até 10 grupos de 9 pads: 6 grandes e 3 finos em cima. Cada pad com o seu áudio, nome, cor, volume e jeito de tocar. No tablet, no celular e no computador (teclas 1 a 9). |
 | 🔄 **Atualização com aviso** | Quando sai versão nova, ele pergunta se quer atualizar. Um toque em **Atualizar**, até pelo celular, e ele fecha, instala e abre de novo sozinho |
 | 📺 **Holyrics** | A letra acompanha a música, o título aparece com dois cliques na música e a tela fica sem letra nos trechos que você marcar (letra testada com o Holyrics 2.28.1) |
 
@@ -78,6 +80,20 @@ O Multitrack passa a abrir junto com o Linux. Para desligar, use **Ajustes**. Pa
 O endereço costuma terminar em `:7373`. Se essa porta estiver ocupada, o programa usa a próxima livre, até 7382. Se o celular não abrir a página no Linux, o firewall pode estar ligado: rode `sudo ufw allow Multitrack` uma vez. Rede de visitantes costuma separar os aparelhos: use a mesma rede do computador.
 
 Para a cifra, abra a aba **Cifra** e escolha o PDF da sua pasta de louvor, uma vez só. Toque na cifra da música e depois em **Fazer a cifra seguir a música**: diga em que parte começa a cantar, cante junto e aperte a **seta para a direita** a cada linha. Quando uma parte acaba, a música para e o programa pergunta que parte começa: toque no nome dela, ou em **↩** se ela repete. É uma vez só; depois ela anda sozinha. PDF feito só de fotos não serve: ele precisa ter texto.
+
+## Biblioteca entre computadores
+
+Serve para montar as cifras em um computador e usar em outro. O áudio nunca sobe: só partes, guias, cifra e slides.
+
+1. No GitHub, crie um repositório **privado** só para isso. O app recusa repositório público, porque cifras e letras têm dono.
+2. Crie uma chave em `github.com/settings/personal-access-tokens/new`, só para esse repositório, com **Contents: Read and write**.
+3. Em cada computador: **Ajustes, Biblioteca de configurações, Ligar a biblioteca**. Dê um nome ao computador e cole a chave.
+
+Daí em diante, o que mudar sobe sozinho uns segundos depois, com a música parada. Sem internet, sobe quando ela voltar. Cada computador grava só os arquivos dele, então um nunca apaga o trabalho do outro. Para trazer, abra a biblioteca e toque em **Adicionar**.
+
+## Drum pad
+
+O som sai do computador do Multitrack. Pela rede, o toque leva um tempinho a mais para chegar: use o tablet no Wi-Fi de 5 GHz, perto do roteador. Os áudios dos pads são copiados para o programa, com até 60 segundos cada.
 
 ## Músicas em um HD externo
 
@@ -151,7 +167,7 @@ O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/
 
 ## Privacidade
 
-As músicas ficam em `Documentos\Multitrack` ou no HD que você escolher. O programa não envia nada seu para fora: ao abrir, só pergunta ao GitHub se há versão nova. O controle pelo celular fica sempre ligado e só atende a rede local.
+As músicas ficam em `Documentos\Multitrack` ou no HD que você escolher. Ao abrir, o programa só pergunta ao GitHub se há versão nova. Nada seu sai do computador, a não ser que você ligue a biblioteca: aí partes, guias, cifras e slides vão para o seu repositório privado, nunca o áudio. A chave fica guardada só no computador. O controle pelo celular fica sempre ligado e só atende a rede local.
 
 > [!IMPORTANT]
 > Quem estiver no mesmo Wi-Fi pode comandar o programa, mudar os ajustes, apagar músicas e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
