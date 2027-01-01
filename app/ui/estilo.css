@@ -205,3 +205,8 @@ dialog .arq .item{flex:1;min-width:0;display:flex;align-items:center;gap:10px;ba
 dialog .botoes .perigo{background:#d80f2a;color:#fff;border-color:#ff6b7f;box-shadow:0 0 0 1px #ff6b7f,0 2px 10px #d80f2a80;text-shadow:none;font-weight:800;padding:8px 16px;white-space:normal}
 dialog .botoes .perigo:disabled{opacity:.4;box-shadow:none}
 .some{list-style:none;margin:4px 0 12px;padding:0}.some li{padding:8px 10px;margin:0 0 6px;border-left:4px solid #d80f2a;background:#d80f2a1c;border-radius:4px}.some b{display:block;overflow-wrap:anywhere;font-weight:600}.some span{color:var(--fraco);font-size:.9em}
+/* uma cifra por instrumento, e a foto ao lado do texto */
+#cifraQuais{display:flex;gap:6px;flex:none;overflow-x:auto;scrollbar-width:thin}#cifraQuais[hidden]{display:none}#cifraQuais button{flex:none;min-height:38px;padding:0 14px;font-weight:600;font-size:15px}#cifraQuais .mais{opacity:.85}
+.instrumentos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:12px 0}.instrumentos button{min-height:52px;font-size:16px;font-weight:600}
+.comparaFoto{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fotoCifra{overflow:auto;height:50vh;background:#0006;border-radius:6px}.fotoCifra img{display:block;width:100%;cursor:zoom-in}.fotoCifra.zoomFoto img{width:230%;cursor:zoom-out}.comFoto .comparaFoto textarea{height:50vh;margin:0;min-width:0}
+@media(max-width:700px){.comparaFoto{grid-template-columns:1fr}.fotoCifra{height:26vh}.comFoto .comparaFoto textarea{height:30vh}}@media(max-height:500px){.fotoCifra,.comFoto .comparaFoto textarea{height:44vh}}

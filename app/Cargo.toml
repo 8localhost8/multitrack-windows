@@ -1,6 +1,6 @@
 [package]
 name = "multitrack"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 default-run = "multitrack"
 
@@ -24,6 +24,9 @@ flate2 = "1"
 sha2 = "0.11"
 pdf-extract = "0.9"
 libloading = "0.9"
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+zune-jpeg = { version = "0.5", default-features = false, features = ["x86", "std"] }
 rustfft = "6"
 base64 = "0.23"
 if-addrs = "0.13"

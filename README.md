@@ -28,6 +28,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto, e diz que parte é cada uma. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 🎹 **Várias cifras e foto** | Uma música pode ter a cifra do violão, da guitarra, do teclado e outras, cada uma com o seu texto, tom e marcação. Cada aparelho abre na do instrumento dele. O app também lê a foto de uma cifra impressa e mostra ao lado do texto, para você conferir. |
 | 🗑️ **Apagar tudo** | No lápis da música, **Apagar música**, o botão vermelho apaga também os áudios originais e as cópias, sem volta. Antes, o app mostra o que vai sumir e pede para escrever DELETAR |
 | 🎨 **Temas** | Normal ou **Multitrack UI**, com cara de mesa de som. Em **Ajustes, Tela**. Cada aparelho guarda o seu. |
 | 📤 **Exportar e importar configuração** | Guarda partes, guias e cifra num arquivo pequeno, sem o áudio, para não refazer tudo em outro computador. O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome. Fica no lápis da música e em **Ajustes** |
@@ -176,4 +177,4 @@ As músicas ficam em `Documentos\Multitrack` ou no HD que você escolher. Ao abr
 
 ## Créditos
 
-Tom e velocidade: [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT). Janela: [Tauri](https://tauri.app). Voz da guia (opcional, baixada só se você pedir): [Vosk](https://alphacephei.com/vosk/) (Apache 2.0). Este projeto não tem ligação com Ableton, Holyrics nem com lojas de multitracks. Use músicas que você tem direito de tocar.
+Tom e velocidade: [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT). Janela: [Tauri](https://tauri.app). Voz da guia (opcional, baixada só se você pedir): [Vosk](https://alphacephei.com/vosk/) (Apache 2.0). Leitura de cifra por foto (opcional, baixada só se você pedir): [PP-OCR](https://github.com/PaddlePaddle/PaddleOCR) (Apache 2.0), com o [RTen](https://github.com/robertknight/rten) (MIT e Apache 2.0). Este projeto não tem ligação com Ableton, Holyrics nem com lojas de multitracks. Use músicas que você tem direito de tocar.

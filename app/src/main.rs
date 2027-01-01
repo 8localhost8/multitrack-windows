@@ -11,6 +11,7 @@ mod explorador;
 mod fala;
 mod folha;
 mod fonte;
+mod foto;
 mod holy;
 mod lugar;
 mod motor;
@@ -67,6 +68,8 @@ struct App {
     mudancas: Mutex<(u64, VecDeque<(u64, String)>)>,
     editor: Mutex<Option<(String, Instant)>>,
     progresso: Arc<Mutex<String>>,
+    /// a última foto de cifra lida pela rede: o número do pedido e o que saiu
+    foto: Mutex<Option<(String, R<Value>)>>,
     solos: Mutex<Vec<String>>,
     pad: AtomicI64,
     niveis: Arc<Niveis>,
@@ -182,7 +185,7 @@ impl App {
         compacto::limpa(&bib.raiz);
         let pasta = pasta::guardada(&bib.raiz.join("cifras")).map(Arc::new);
         let sem_hd = AtomicBool::new(bib.casa.agora().is_err());
-        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), copias: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default(), dp: Default::default(), nuvem: Default::default() };
+        let a = App { sem_hd, fazendo: Default::default(), com_pressa: Default::default(), agenda: Default::default(), copias: Default::default(), olha_agenda: AtomicBool::new(true), achadas: Default::default(), bib, painel, tx: Mutex::new(tx), ctl: Default::default(), minhas, vozes: Mutex::new(jogo), justas: Mutex::new(None), aberta: Mutex::new(None), pads: Default::default(), importando: Default::default(), refazendo: Default::default(), cancela: Default::default(), importou: Default::default(), reps: Default::default(), disco: Default::default(), leituras: Default::default(), lugares: Default::default(), janela: OnceLock::new(), previa: Mutex::new(None), mudancas: Default::default(), editor: Mutex::new(None), progresso: Default::default(), foto: Default::default(), solos: Default::default(), pad: AtomicI64::new(-1), niveis, rede: Default::default(), pasta: Mutex::new(pasta), pedidos: Default::default(), depois: Default::default(), feito: Default::default(), mandou: Mutex::new((true, Instant::now())), play: Default::default(), atualizacao: Default::default(), tocou: Default::default(), instalando: Default::default(), holy: Default::default(), dp: Default::default(), nuvem: Default::default() };
         Ok((a, motor, lx))
     }
     fn vez(&self) -> R<Vez> {
@@ -275,9 +278,10 @@ impl App {
             .map(|(nome, ini, fim)| json!({"nome": nome, "ini": ini, "fim": fim, "voz": vozes::da_parte(&j.nomes, &nome).is_some()}))
             .collect();
         let mut v = serde_json::to_value(f).unwrap_or_default();
-        v["cifraLinhas"] = json!(cifra::le(&f.cifra.texto).linhas);
-        v["cifraDesfaz"] = json!(f.cifra_antes.is_some());
-        v.as_object_mut().map(|o| o.remove("cifra_antes"));
+        for (k, x) in mostra_cifra(f, 0).as_object().into_iter().flatten() {
+            v[k] = x.clone();
+        }
+        v.as_object_mut().map(|o| (o.remove("cifra_antes"), o.remove("cifrasOutras")));
         v["blocos"] = json!(b);
         v["ordemCerta"] = json!(f.ordem_certa());
         v["comeco"] = json!(f.comeco());
@@ -330,7 +334,7 @@ fn sem_documentos(casa: &std::path::Path) -> PathBuf {
 }
 
 fn resumo(f: &Ficha) -> Value {
-    json!({"cifraSugere": f.cifra_sugere, "temCifra": !f.cifra.texto.is_empty(), "id": f.id, "nome": f.nome, "tom": f.tom, "tom_incerto": f.tom_incerto, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len(), "faixas": f.faixas.len()})
+    json!({"cifraSugere": f.cifra_sugere, "temCifra": f.tem_cifra(), "id": f.id, "nome": f.nome, "tom": f.tom, "tom_incerto": f.tom_incerto, "semis": f.semis, "veloc": f.veloc, "capa": f.capa.is_some(), "bpm": f.bpm, "den": f.den, "varia": f.varia, "tempos": f.tempos, "duracao": f.duracao, "partes": f.partes.len(), "faixas": f.faixas.len()})
 }
 
 fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
@@ -338,7 +342,7 @@ fn estado(a: &App, desde: u64, ate: u64, eu: &str) -> Value {
         x.1 = Instant::now();
     }
     let p = &a.painel;
-    let aberta = a.aberta.lock().unwrap().as_ref().map(|x| (x.0.id.clone(), x.0.faixas.len(), x.0.cifra.versao));
+    let aberta = a.aberta.lock().unwrap().as_ref().map(|x| (x.0.id.clone(), x.0.faixas.len(), x.0.cifras_versao()));
     let n = aberta.as_ref().map_or(0, |x| x.1);
     let (rev, outros) = {
         let g = a.mudancas.lock().unwrap();
@@ -457,30 +461,31 @@ fn muda(a: &App, m: Mudanca, salvar: bool) -> R<Value> {
 }
 /// Parte que trocou de nome no mesmo lugar: o trecho da cifra vai junto.
 fn renomeia_trechos(antes: &Ficha, n: &mut Ficha) {
-    let mut mudou = false;
-    for t in n.cifra.trechos.iter_mut() {
-        if n.partes.iter().any(|p| p.nome == t.parte) {
-            continue;
+    let partes = n.partes.clone();
+    for c in std::iter::once(&mut n.cifra).chain(n.outras.iter_mut().map(|o| &mut o.cifra)) {
+        let mut mudou = false;
+        for t in c.trechos.iter_mut() {
+            if partes.iter().any(|p| p.nome == t.parte) {
+                continue;
+            }
+            let novo = antes.partes.iter().filter(|p| p.nome == t.parte).find_map(|p| partes.iter().find(|q| q.ini == p.ini));
+            if let Some(q) = novo {
+                t.parte = q.nome.clone();
+                mudou = true;
+            }
         }
-        let novo = antes.partes.iter().filter(|p| p.nome == t.parte).find_map(|p| n.partes.iter().find(|q| q.ini == p.ini));
-        if let Some(q) = novo {
-            t.parte = q.nome.clone();
-            mudou = true;
-        }
+        c.versao += mudou as u64;
     }
-    n.cifra.versao += mudou as u64;
 }
 const TROCOU: &str = "A música aberta mudou em outra tela";
 
 /// `n` nasceu de `antes` e demorou para ficar pronta. Traz o que salvaram em `agora` nesse meio tempo.
 fn leva_o_novo(antes: &Ficha, agora: &Ficha, n: &mut Ficha) {
-    if agora.cifra != antes.cifra {
-        n.cifra = agora.cifra.clone();
-        n.cifra.marcas.iter_mut().for_each(|m| m.ini = (m.ini as f64 * agora.veloc / n.veloc).round() as i64);
-    }
-    if agora.cifra_antes != antes.cifra_antes || agora.cifra_sugere != antes.cifra_sugere {
-        (n.cifra_antes, n.cifra_sugere) = (agora.cifra_antes.clone(), agora.cifra_sugere.clone());
-        n.cifra_antes.iter_mut().flat_map(|c| &mut c.marcas).for_each(|m| m.ini = (m.ini as f64 * agora.veloc / n.veloc).round() as i64);
+    let de = |f: &Ficha| (f.cifra.clone(), f.cifra_antes.clone(), f.cifra_sugere.clone(), f.cifra_nome.clone(), f.outras.clone());
+    if de(agora) != de(antes) {
+        (n.cifra, n.cifra_antes, n.cifra_sugere, n.cifra_nome, n.outras) = de(agora);
+        let r = agora.veloc / n.veloc;
+        n.cifras_mut().flat_map(|c| &mut c.marcas).for_each(|m| m.ini = (m.ini as f64 * r).round() as i64);
     }
     if agora.nome != antes.nome {
         n.nome = agora.nome.clone();
@@ -1360,6 +1365,9 @@ fn salva_repertorios(a: &App, mut v: Value, base: Option<u64>, local: bool) -> R
 #[derive(serde::Deserialize)]
 struct CifraNova {
     id: String,
+    /// qual cifra da música; 0 = a primeira
+    #[serde(default)]
+    qual: u32,
     texto: String,
     #[serde(default)]
     tom: String,
@@ -1377,6 +1385,9 @@ struct CifraNova {
     veloc: Option<f64>,
     /// versão que a tela tinha
     versao: Option<u64>,
+    /// texto de uma foto: a cifra que havia fica guardada para desfazer
+    #[serde(default)]
+    guarda: bool,
 }
 
 /// Guarda a cifra sem recarregar o som nem gravar a edição de partes que ainda não foi salva.
@@ -1395,12 +1406,15 @@ fn salva_cifra(a: &App, c: CifraNova) -> R<Value> {
     marcas.retain(|m| certas.contains(&m.linha));
     marcas.sort_by_key(|m| m.ini);
     marcas.truncate(5000);
-    let n = grava_ficha(a, &c.id, |f| {
+    let n = grava_cifra(a, &c.id, c.qual, |f| {
         mesma_versao(f, c.versao)?;
         let r = c.veloc.filter(|v| (0.1..=10.0).contains(v)).map_or(1.0, |v| v / f.veloc);
         marcas.iter_mut().for_each(|x| x.ini = ((x.ini as f64 * r).round() as i64).clamp(0, f.duracao));
         marcas.dedup_by_key(|x| x.ini);
         let trechos = trechos_certos(c.trechos.unwrap_or_else(|| leva_trechos(&f.cifra, &texto, &certas)), &certas);
+        if c.guarda && !f.cifra.texto.trim().is_empty() {
+            f.cifra_antes = Some(f.cifra.clone());
+        }
         f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), dividida: c.dividida && !trechos.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
         if !f.cifra.texto.trim().is_empty() && f.cifra_sugere.as_deref() == Some("pendente") {
             f.cifra_sugere = Some("feita".into()); // a pessoa pôs a dela: não há mais o que perguntar
@@ -1408,10 +1422,81 @@ fn salva_cifra(a: &App, c: CifraNova) -> R<Value> {
         Ok(())
     })?;
     a.pedidos.lock().unwrap().retain(|x| x.id != n.id || n.cifra_sugere.as_deref() == Some("pendente"));
-    Ok(mostra_cifra(&n))
+    Ok(mostra_cifra(&n, c.qual))
 }
-fn mostra_cifra(f: &Ficha) -> Value {
-    json!({"cifra": f.cifra, "cifraLinhas": cifra::le(&f.cifra.texto).linhas, "cifraDesfaz": f.cifra_antes.is_some()})
+/// A cifra pedida e a lista com todas as da música.
+fn mostra_cifra(f: &Ficha, qual: u32) -> Value {
+    let uma = |q: u32, nome: &str, c: &cifra::Cifra, desfaz: bool| json!({"qual": q, "nome": nome, "cifra": c, "cifraLinhas": cifra::le(&c.texto).linhas, "cifraDesfaz": desfaz});
+    let todas: Vec<Value> = std::iter::once(uma(0, &f.cifra_nome, &f.cifra, f.cifra_antes.is_some())).chain(f.outras.iter().map(|o| uma(o.qual, &o.nome, &o.cifra, o.antes.is_some()))).collect();
+    let x = todas.iter().find(|x| x["qual"] == qual).unwrap_or(&todas[0]);
+    json!({"qual": x["qual"], "cifra": x["cifra"], "cifraLinhas": x["cifraLinhas"], "cifraDesfaz": x["cifraDesfaz"], "cifraV": f.cifras_versao(), "cifras": todas})
+}
+#[derive(serde::Deserialize)]
+struct MexeCifras {
+    id: String,
+    /// "cria", "nome" ou "tira"
+    acao: String,
+    #[serde(default)]
+    qual: u32,
+    #[serde(default)]
+    nome: String,
+    versao: Option<u64>,
+}
+/// Cria, muda o nome ou apaga uma das cifras da música.
+fn mexe_cifras(a: &App, c: MexeCifras) -> R<Value> {
+    let nome = cifra::nome_certo(&c.nome);
+    let mut qual = c.qual;
+    let n = grava_ficha(a, &c.id, |f| {
+        if c.acao != "tira" {
+            let igual = |x: &str| projeto::sem_acento(x).eq_ignore_ascii_case(&projeto::sem_acento(&nome));
+            if nome.is_empty() {
+                return Err("Escreva o nome do instrumento".into());
+            }
+            let outra = |q: u32| c.acao == "cria" || q != c.qual;
+            if (outra(0) && igual(&f.cifra_nome)) || f.outras.iter().any(|o| outra(o.qual) && igual(&o.nome)) {
+                return Err(format!("Esta música já tem uma cifra com o nome {nome}"));
+            }
+        }
+        match c.acao.as_str() {
+            "cria" => {
+                if f.outras.len() + 1 >= cifra::QUANTAS {
+                    return Err(format!("Cabem até {} cifras por música", cifra::QUANTAS));
+                }
+                qual = f.outras.iter().map(|o| o.qual).max().unwrap_or(0) + 1;
+                // o número pode ter sido de uma apagada: a versão mais alta não deixa uma tela atrasada gravar nesta
+                let versao = f.cifras_mut().map(|c| c.versao).max().unwrap_or(0) + 1;
+                f.outras.push(cifra::Outra { qual, nome, cifra: cifra::Cifra { versao, ..Default::default() }, antes: None });
+                Ok(())
+            }
+            "nome" if c.qual == 0 => {
+                f.cifra_nome = nome;
+                Ok(())
+            }
+            "nome" => f.outras.iter_mut().find(|o| o.qual == c.qual).map(|o| o.nome = nome).ok_or("Essa cifra foi apagada em outra tela".into()),
+            "tira" => {
+                f.na_cifra(c.qual, |f| mesma_versao(f, c.versao))?;
+                if c.qual == 0 {
+                    if f.outras.is_empty() {
+                        return Err("Esta é a única cifra da música".into());
+                    }
+                    // a seguinte passa a ser a primeira
+                    let versao = f.cifras_mut().map(|c| c.versao).max().unwrap_or(0) + 1;
+                    let o = f.outras.remove(0);
+                    (f.cifra, f.cifra_antes, f.cifra_nome) = (cifra::Cifra { versao, ..o.cifra }, o.antes, o.nome);
+                } else {
+                    f.outras.retain(|o| o.qual != c.qual);
+                }
+                qual = 0;
+                Ok(())
+            }
+            _ => Err("Pedido inválido".into()),
+        }
+    })?;
+    Ok(mostra_cifra(&n, qual))
+}
+/// `grava_ficha` com a cifra `qual` no lugar da primeira.
+fn grava_cifra(a: &App, id: &str, qual: u32, muda: impl FnOnce(&mut Ficha) -> R<()>) -> R<Ficha> {
+    grava_ficha(a, id, |f| f.na_cifra(qual, muda))
 }
 fn mesma_versao(f: &Ficha, v: Option<u64>) -> R<()> {
     if v.is_some_and(|v| v != f.cifra.versao) { Err("Outra pessoa mudou a cifra".into()) } else { Ok(()) }
@@ -1508,7 +1593,7 @@ fn grava_ficha(a: &App, id: &str, muda: impl FnOnce(&mut Ficha) -> R<()>) -> R<F
     let mut n = aberta.map_or_else(|| a.bib.ficha(id), Ok)?;
     muda(&mut n)?;
     a.bib.salva(&n)?;
-    let leva = |f: &mut Ficha| (f.cifra, f.cifra_antes, f.cifra_sugere) = (n.cifra.clone(), n.cifra_antes.clone(), n.cifra_sugere.clone());
+    let leva = |f: &mut Ficha| (f.cifra, f.cifra_antes, f.cifra_sugere, f.cifra_nome, f.outras) = (n.cifra.clone(), n.cifra_antes.clone(), n.cifra_sugere.clone(), n.cifra_nome.clone(), n.outras.clone());
     let mut g = a.aberta.lock().unwrap();
     if let Some((f, _)) = g.as_mut().filter(|x| x.0.id == id) {
         leva(f);
@@ -1535,7 +1620,7 @@ fn com_previa((nota, p): (u32, &pasta::Pagina)) -> Value {
 /// Música que acabou de entrar: se a pasta tem uma cifra parecida, deixa a pergunta pronta.
 fn sugere(a: &App, f: &Ficha) -> Ficha {
     let Some(p) = a.pasta.lock().unwrap().clone() else { return f.clone() };
-    let Some((_, x)) = p.procura(&f.nome).into_iter().next().filter(|_| f.cifra.texto.is_empty()) else { return f.clone() };
+    let Some((_, x)) = p.procura(&f.nome).into_iter().next().filter(|_| !f.tem_cifra()) else { return f.clone() };
     let Ok(n) = grava_ficha(a, &f.id, |f| {
         f.cifra_sugere = Some("pendente".into());
         Ok(())
@@ -1575,6 +1660,8 @@ fn responde_pasta(a: &App, id: &str, resposta: &str) -> R<()> {
 #[derive(serde::Deserialize)]
 struct UsaPagina {
     id: String,
+    #[serde(default)]
+    qual: u32,
     pagina: usize,
     versao: Option<u64>,
     #[serde(default)]
@@ -1599,7 +1686,7 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
         return Err("O capotraste vai até a casa 11".into());
     }
     let certas = cifra::le(&texto).linhas.iter().map(|l| l.i).collect();
-    let n = grava_ficha(a, &u.id, |f| {
+    let n = grava_cifra(a, &u.id, u.qual, |f| {
         mesma_versao(f, u.versao)?;
         let tinha = !f.cifra.texto.trim().is_empty();
         let junta = u.texto.is_some() && tinha;
@@ -1621,8 +1708,8 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
         f.cifra_sugere = Some("feita".into());
         Ok(())
     })?;
-    a.pedidos.lock().unwrap().retain(|x| x.id != n.id);
-    Ok(mostra_cifra(&n))
+    a.pedidos.lock().unwrap().retain(|x| x.id != n.id || n.cifra_sugere.as_deref() == Some("pendente"));
+    Ok(mostra_cifra(&n, u.qual))
 }
 /// Chave "Tom de acordo com a cifra": leva a música para o tom em que a cifra soa. A tela chama depois de pôr a cifra.
 /// `certo`: a pessoa confirmou o tom que o app achou. `volta`: desfaz, com os semitons de antes.
@@ -1656,15 +1743,15 @@ fn tom_da_cifra(a: &App, id: &str, certo: bool, volta: Option<i32>) -> R<Value> 
     let vista = g.as_ref().filter(|x| x.0.id == id).map(|x| a.vista(&x.0));
     Ok(json!({"como": if n == f.semis { "igual" } else { "mudou" }, "semis": n, "antes": f.semis, "musica": vista}))
 }
-fn desfaz_cifra(a: &App, id: &str, versao: Option<u64>) -> R<Value> {
-    let n = grava_ficha(a, id, |f| {
+fn desfaz_cifra(a: &App, id: &str, qual: u32, versao: Option<u64>) -> R<Value> {
+    let n = grava_cifra(a, id, qual, |f| {
         mesma_versao(f, versao)?;
         let mut antes = f.cifra_antes.take().ok_or("Não há cifra anterior para voltar")?;
         antes.versao = f.cifra.versao + 1;
         f.cifra_antes = Some(std::mem::replace(&mut f.cifra, antes));
         Ok(())
     })?;
-    Ok(mostra_cifra(&n))
+    Ok(mostra_cifra(&n, qual))
 }
 
 /// Recebe o PDF das cifras (da rede ou do disco) e refaz o índice. Um por vez.
@@ -1686,6 +1773,17 @@ fn nova_pasta(a: &App, de: &mut dyn std::io::Read, nome: &str) -> R<Value> {
     *a.pasta.lock().unwrap() = Some(Arc::new(r?));
     refaz_pedidos(a);
     Ok(pasta_info(a))
+}
+
+/// Lê a foto de uma cifra. Só devolve o texto: quem põe na música é a pessoa, depois de conferir.
+fn le_foto(a: &App, de: &mut dyn std::io::Read) -> R<Value> {
+    if a.painel.tocando.load(Relaxed) {
+        return Err(TOCANDO.into());
+    }
+    let _um = a.vez()?;
+    let r = foto::recebe(&a.bib.raiz, de, &|m| *a.progresso.lock().unwrap() = m);
+    a.progresso.lock().unwrap().clear();
+    r
 }
 
 /// Toca os dois lados da saída: a voz nos fones e o pad na banda.
@@ -1814,6 +1912,12 @@ fn da_rede(a: &Arc<App>) -> rede::Atende {
             if qual == "dp_envia" {
                 return drumpad::recebe(&c, de, nome, onde);
             }
+            if qual == "foto_envia" {
+                // a leitura demora: se o celular apagar a tela no meio, ele busca o resultado depois
+                let r = le_foto(&c, de);
+                *c.foto.lock().unwrap() = Some((nome.to_string(), r.clone()));
+                return r;
+            }
             let r = nova_pasta(&c, de, nome);
             anota_feito(&c, "cifras_envia", "", &r);
             c.avisa_telas("");
@@ -1827,9 +1931,9 @@ const SO_AQUI: [&str; 2] = ["fecha", "config_grava"];
 const DEFEITO: &str = "Algo deu errado no computador. Tente de novo.";
 const TOCANDO: &str = "Pare a música antes de fazer isso";
 /// Pesados demais para dividir o processador com o som.
-const PARADO: [&str; 14] = ["religa", "antigas_procura", "antigas_troca", "lugar_muda", "apaga", "apaga_tudo", "desliga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
+const PARADO: [&str; 15] = ["foto_baixa", "religa", "antigas_procura", "antigas_troca", "lugar_muda", "apaga", "apaga_tudo", "desliga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
 /// Demoram: o resultado fica em `estado.feito` para quem perdeu a conexão no meio.
-const DEMORAM: [&str; 14] = ["copia", "religa", "antigas_procura", "antigas_troca", "lugar_muda", "soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
+const DEMORAM: [&str; 15] = ["foto_baixa", "copia", "religa", "antigas_procura", "antigas_troca", "lugar_muda", "soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
 
 fn anota_feito(a: &App, c: &str, id: &str, r: &R<Value>) {
     let mut g = a.feito.lock().unwrap();
@@ -1871,6 +1975,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         return Err("Isso só dá para fazer no computador".into());
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
+    let qual = v["qual"].as_u64().unwrap_or(0) as u32;
     // comandos que as outras telas precisam ver
     let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "apaga_tudo" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
@@ -1964,7 +2069,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             explorador::pastas(&a.leituras, &explorador::Lugares { pdf: v["pdf"] == true, ..a.lugares() }, &c, &padrao).map(|p| json!(p))
         }
         "cifra" => {
-            Ok(mostra_cifra(&a.ficha_de(&le::<String>(&v, "id")?)?))
+            Ok(mostra_cifra(&a.ficha_de(&le::<String>(&v, "id")?)?, qual))
         }
         "config_tira" => config_tira(a, le(&v, "ids")?),
         "config_grava" => {
@@ -2007,6 +2112,26 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             a.livre(eu)?;
             config_desfaz(a, &id_pedido)
         }
+        "foto_tem" => Ok(json!(foto::tem())),
+        "foto_baixa" => {
+            let _um = a.vez()?;
+            let r = foto::instala(&|m| *a.progresso.lock().unwrap() = m);
+            a.progresso.lock().unwrap().clear();
+            r.map(|_| Value::Null)
+        }
+        "foto_le" => {
+            use base64::Engine;
+            let b = base64::engine::general_purpose::STANDARD.decode(le::<String>(&v, "dados")?).map_err(|_| "Não consegui abrir essa foto")?;
+            le_foto(a, &mut b.as_slice())
+        }
+        // o resultado de uma foto mandada pela rede, para quem perdeu a resposta
+        "foto_lida" => {
+            let pediu: String = le(&v, "pedido")?;
+            match a.foto.lock().unwrap().as_ref().filter(|x| x.0 == pediu) {
+                Some((_, r)) => r.clone(),
+                None => Ok(Value::Null),
+            }
+        }
         "cifra_salva" => salva_cifra(a, serde_json::from_value(v).map_err(|e| format!("Cifra inválida: {e}"))?),
         "cifras_info" => Ok(pasta_info(a)),
         "cifras_pasta" => {
@@ -2038,7 +2163,8 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             tom_da_cifra(a, &id_pedido, v["certo"] == true, v["volta"].as_i64().map(|n| n as i32))
         }
         "cifras_usa" => usa_pagina(a, serde_json::from_value(v).map_err(|e| format!("Pedido inválido: {e}"))?),
-        "cifra_desfaz" => desfaz_cifra(a, &id_pedido, v["versao"].as_u64()),
+        "cifra_desfaz" => desfaz_cifra(a, &id_pedido, qual, v["versao"].as_u64()),
+        "cifra_outra" => mexe_cifras(a, serde_json::from_value(v).map_err(|e| format!("Pedido inválido: {e}"))?),
         "cifras_responde" => responde_pasta(a, &id_pedido, &le::<String>(&v, "resposta")?).map(|_| Value::Null),
         "cifra_encaixa" => {
             let t: String = le(&v, "texto")?;
@@ -2381,6 +2507,7 @@ async fn api_lenta(app: AppHandle, c: String, v: Value) -> R<Value> {
 
 fn main() {
     folha::se_pediram();
+    foto::se_pediram();
     #[cfg(windows)]
     troca::se_pediram();
     // sem placa de vídeo boa, a janela do Linux gastava mais de um núcleo inteiro e faltava processador para o som:
@@ -2411,6 +2538,7 @@ fn main() {
             // antes de tudo que demora: é por aqui que mexem no notebook, e que a atualização confere se deu certo
             liga_rede(&a);
             fala::mora_em(&a.bib.raiz);
+            foto::mora_em(&a.bib.raiz);
             let (painel, ctl, niveis) = (a.painel.clone(), a.ctl.clone(), a.niveis.clone());
             let _ = a.janela.set(app.handle().clone());
             let p = app.path();
@@ -3479,6 +3607,77 @@ mod teste {
         assert_eq!(salva(json!({"apertada": true, "marcas": []})).unwrap()["cifra"]["apertada"], json!(false));
         let e = web(&a, "cifra_encaixa", json!({"id": id, "texto": "[Refrão]\nG\nSanto"})).unwrap();
         assert_eq!((&e["como"], &e["marcas"], &e["sobrou"], &e["tom"]), (&json!("partes"), &json!([{"ini": 0, "linha": 2}]), &json!(0), &json!("G")));
+    }
+    #[test]
+    fn varias_cifras_na_mesma_musica() {
+        let (_c, a, _m) = app("varias");
+        let id = cria(&a, "Teste");
+        let pede = |c: &str, x: Value| {
+            let mut v = json!({"id": id});
+            x.as_object().unwrap().iter().for_each(|(k, y)| v[k] = y.clone());
+            web(&a, c, v)
+        };
+        let marca = |ini: i64| json!([{"ini": ini, "linha": 1}]);
+        pede("cifra_salva", json!({"texto": "G\nSanto", "tom": "G", "marcas": marca(48000), "apertada": true, "versao": 0})).unwrap();
+        // ficha com uma cifra só continua como nas versões antigas
+        let antiga: Value = serde_json::from_slice(&std::fs::read(a.bib.raiz.join("musicas").join(&id).join("musica.json")).unwrap()).unwrap();
+        assert!(antiga.get("cifrasOutras").is_none() && antiga.get("cifraNome").is_none(), "{antiga}");
+        abre(&a, &id).unwrap();
+        let v0 = web(&a, "estado", json!({})).unwrap()["cifraV"].clone();
+        assert_eq!(v0, 1);
+        let r = pede("cifra_outra", json!({"acao": "cria", "nome": "  Guitarra "})).unwrap();
+        let q = r["qual"].clone();
+        assert_eq!((&q, &r["cifras"][1]["nome"], &r["cifra"]["texto"]), (&json!(1), &json!("Guitarra"), &json!("")));
+        assert_ne!(web(&a, "estado", json!({})).unwrap()["cifraV"], v0);
+        for n in ["guitarra", "", "  "] {
+            assert!(pede("cifra_outra", json!({"acao": "cria", "nome": n})).is_err(), "{n:?}");
+        }
+        // cada uma com o texto, o tom, o capotraste e a marcação dela
+        let v = r["cifra"]["versao"].clone();
+        let r = pede("cifra_salva", json!({"qual": q, "texto": "E\nSanto", "tom": "E", "capo": 3, "marcas": marca(96000), "apertada": true, "versao": v})).unwrap();
+        assert_eq!((&r["cifras"][0]["cifra"]["tom"], &r["cifras"][1]["cifra"]["tom"], &r["cifras"][1]["cifra"]["capo"]), (&json!("G"), &json!("E"), &json!(3)));
+        assert_eq!(pede("cifra", json!({"qual": q})).unwrap(), r);
+        assert_eq!(web(&a, "estado", json!({})).unwrap()["cifraV"], r["cifraV"]);
+        assert_eq!(pede("cifra_salva", json!({"qual": q, "texto": "x", "versao": v})).unwrap_err(), "Outra pessoa mudou a cifra");
+        // texto de foto guarda a de antes, só nela
+        let r = pede("cifra_salva", json!({"qual": q, "texto": "A\nSanto", "guarda": true, "marcas": marca(96000), "apertada": true})).unwrap();
+        assert_eq!((&r["cifras"][0]["cifraDesfaz"], &r["cifras"][1]["cifraDesfaz"]), (&json!(false), &json!(true)));
+        let r = pede("cifra_desfaz", json!({"qual": q})).unwrap();
+        assert_eq!((&r["cifra"]["texto"], &r["cifras"][0]["cifra"]["texto"]), (&json!("E\nSanto"), &json!("G\nSanto")));
+        // a velocidade leva as marcas de todas, e mudar o nome da parte também
+        let mut f = a.bib.ficha(&id).unwrap();
+        (f.bpm, f.duracao) = (100.0, 480000);
+        f.acelera(125.0).unwrap();
+        assert_eq!((f.cifra.marcas[0].ini, f.outras[0].cifra.marcas[0].ini, f.outras[0].antes.as_ref().unwrap().marcas[0].ini), (38400, 76800, 76800));
+        // a tela não recebe o que é guardado para desfazer
+        let vista = a.vista(&f);
+        assert!(vista.get("cifrasOutras").is_none() && vista["cifras"].as_array().unwrap().len() == 2);
+        // vai e volta pelo arquivo de configuração, sem perder a que só existe aqui
+        let mut item = config::tira(&f);
+        item.confere().unwrap();
+        let quais = serde_json::from_value(json!({"cifra": true})).unwrap();
+        let mut g = f.clone();
+        g.outras[0].nome = "Teclado".into();
+        config::poe(&item, &mut g, quais);
+        assert_eq!(g.outras.iter().map(|o| (o.nome.as_str(), o.cifra.tom.as_str(), o.cifra.marcas[0].ini)).collect::<Vec<_>>(), [("Teclado", "E", 76800), ("Guitarra", "E", 76800)]);
+        assert!(g.outras[0].qual != g.outras[1].qual);
+        config::poe(&item, &mut g, quais);
+        assert_eq!(g.outras.len(), 2, "importar duas vezes não repete");
+        config::volta(f.clone(), &mut g, quais).unwrap();
+        assert_eq!((g.outras.len(), g.cifra.texto.as_str()), (1, "G\nSanto"));
+        // nome, apagar e a seguinte virando a primeira
+        pede("cifra_outra", json!({"acao": "nome", "qual": 0, "nome": "Violão"})).unwrap();
+        assert!(pede("cifra_outra", json!({"acao": "nome", "qual": q, "nome": "violao"})).is_err());
+        assert!(pede("cifra_outra", json!({"acao": "tira", "qual": 0, "versao": 0})).is_err(), "apagar com versão velha");
+        let r = pede("cifra_outra", json!({"acao": "tira", "qual": 0})).unwrap();
+        assert_eq!((r["cifras"].as_array().unwrap().len(), &r["cifras"][0]["nome"], &r["cifra"]["texto"], &r["qual"]), (1, &json!("Guitarra"), &json!("E\nSanto"), &json!(0)));
+        assert!(pede("cifra_outra", json!({"acao": "tira", "qual": 0})).is_err(), "a última não sai");
+        assert_eq!(pede("cifra_salva", json!({"qual": 7, "texto": "x"})).unwrap_err(), "Essa cifra foi apagada em outra tela");
+        for i in 2..=cifra::QUANTAS {
+            pede("cifra_outra", json!({"acao": "cria", "nome": format!("N{i}")})).unwrap();
+        }
+        assert!(pede("cifra_outra", json!({"acao": "cria", "nome": "Demais"})).is_err());
+        assert_eq!(a.bib.ficha(&id).unwrap().outras.len(), cifra::QUANTAS - 1);
     }
     #[test]
     fn cifra_salva_durante_a_troca_de_velocidade() {

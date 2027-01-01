@@ -112,7 +112,13 @@ fn miolo(i: &Item) -> String {
     let mut c = i.cifra.clone();
     c.versao = 0;
     let guias = (&i.guias, i.guia_app);
-    hexa(&serde_json::to_vec(&json!([i.partes, i.ordem, i.bpm, i.tempos, i.den, i.inicio, i.faixas.iter().map(|x| x.corte).collect::<Vec<_>>(), guias, c])).unwrap_or_default(), 16)
+    let mut v = json!([i.partes, i.ordem, i.bpm, i.tempos, i.den, i.inicio, i.faixas.iter().map(|x| x.corte).collect::<Vec<_>>(), guias, c]);
+    // com uma cifra só, a conta é a de sempre: nada sobe de novo à toa
+    if !i.outras.is_empty() || !i.cifra_nome.is_empty() {
+        let outras: Vec<_> = i.outras.iter().map(|o| (&o.nome, crate::cifra::Cifra { versao: 0, ..o.cifra.clone() })).collect();
+        v.as_array_mut().unwrap().push(json!([i.cifra_nome, outras]));
+    }
+    hexa(&serde_json::to_vec(&v).unwrap_or_default(), 16)
 }
 fn inteiro(i: &Item) -> String {
     hexa(format!("{}{}{}{}", miolo(i), i.nome, i.tom, serde_json::to_string(&i.letra).unwrap_or_default()).as_bytes(), 16)

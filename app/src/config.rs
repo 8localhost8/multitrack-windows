@@ -49,6 +49,10 @@ pub struct Item {
     pub guia_app: bool,
     #[serde(default)]
     pub cifra: Cifra,
+    #[serde(default, rename = "cifraNome", skip_serializing_if = "String::is_empty")]
+    pub cifra_nome: String,
+    #[serde(default, rename = "cifrasOutras", skip_serializing_if = "Vec::is_empty")]
+    pub outras: Vec<cifra::Outra>,
     #[serde(default)]
     pub letra: Letra,
 }
@@ -111,6 +115,8 @@ pub fn tira(f: &Ficha) -> Item {
         guias: f.guias.clone(),
         guia_app: f.guia_app,
         cifra: f.cifra.clone(),
+        cifra_nome: f.cifra_nome.clone(),
+        outras: f.outras.iter().filter(|o| !o.cifra.texto.trim().is_empty()).map(|o| cifra::Outra { antes: None, ..o.clone() }).collect(),
         letra: f.letra.clone(),
     };
     i.escala(v);
@@ -118,15 +124,18 @@ pub fn tira(f: &Ficha) -> Item {
 }
 
 impl Item {
+    fn cifras(&mut self) -> impl Iterator<Item = &mut Cifra> {
+        std::iter::once(&mut self.cifra).chain(self.outras.iter_mut().map(|o| &mut o.cifra))
+    }
     fn escala(&mut self, r: f64) {
         self.partes.iter_mut().for_each(|x| x.ini = vezes(x.ini, r));
         self.guias.iter_mut().for_each(|x| x.ini = vezes(x.ini, r));
         self.letra.marcas.iter_mut().for_each(|x| x.ini = vezes(x.ini, r));
-        self.cifra.marcas.iter_mut().for_each(|x| x.ini = vezes(x.ini, r));
+        self.cifras().flat_map(|c| &mut c.marcas).for_each(|x| x.ini = vezes(x.ini, r));
     }
     /// O que este arquivo tem para dar.
     pub fn tem(&self) -> Quais {
-        Quais { partes: !self.partes.is_empty(), guias: !self.guias.is_empty() || self.guia_app, cifra: !self.cifra.texto.trim().is_empty(), letra: !self.letra.id.is_empty() }
+        Quais { partes: !self.partes.is_empty(), guias: !self.guias.is_empty() || self.guia_app, cifra: !self.cifra.texto.trim().is_empty() || self.outras.iter().any(|o| !o.cifra.texto.trim().is_empty()), letra: !self.letra.id.is_empty() }
     }
     pub fn vazio(&self) -> bool {
         self.tem() == Quais::default()
@@ -147,18 +156,30 @@ impl Item {
         }
         (self.tempos, self.den) = (self.tempos.clamp(1, 12), if self.den == 8 { 8 } else { 4 });
         self.tom = crate::projeto::tom(&self.tom).unwrap_or_default();
-        self.cifra.texto = cifra::limpa(&self.cifra.texto);
-        if self.cifra.texto.len() > cifra::MAIOR || self.cifra.capo > 11 {
+        if self.outras.len() >= cifra::QUANTAS {
             return Err(ruim());
         }
-        self.cifra.tom = crate::projeto::tom(&self.cifra.tom).unwrap_or_default();
-        let certas: std::collections::HashSet<usize> = cifra::le(&self.cifra.texto).linhas.iter().map(|l| l.i).collect();
-        self.cifra.marcas.retain(|m| certas.contains(&m.linha));
-        self.cifra.marcas.sort_by_key(|m| m.ini);
-        self.cifra.marcas.truncate(5000);
-        self.cifra.trechos.iter_mut().for_each(|t| curto(&mut t.parte));
-        self.cifra.trechos.retain(|t| certas.contains(&t.linha));
-        self.cifra.trechos.truncate(200);
+        self.cifra_nome = cifra::nome_certo(&self.cifra_nome);
+        for o in &mut self.outras {
+            (o.nome, o.antes) = (cifra::nome_certo(&o.nome), None);
+            if o.nome.is_empty() {
+                return Err(ruim());
+            }
+        }
+        for c in self.cifras() {
+            c.texto = cifra::limpa(&c.texto);
+            if c.texto.len() > cifra::MAIOR || c.capo > 11 {
+                return Err(ruim());
+            }
+            c.tom = crate::projeto::tom(&c.tom).unwrap_or_default();
+            let certas: std::collections::HashSet<usize> = cifra::le(&c.texto).linhas.iter().map(|l| l.i).collect();
+            c.marcas.retain(|m| certas.contains(&m.linha));
+            c.marcas.sort_by_key(|m| m.ini);
+            c.marcas.truncate(5000);
+            c.trechos.iter_mut().for_each(|t| curto(&mut t.parte));
+            c.trechos.retain(|t| certas.contains(&t.linha));
+            c.trechos.truncate(200);
+        }
         self.partes.sort_by_key(|x| x.ini);
         self.guias.sort_by_key(|x| x.ini);
         self.letra.marcas.sort_by_key(|x| x.ini);
@@ -236,7 +257,7 @@ pub fn acha(i: &Item, todas: &[Ficha]) -> Value {
     let v: Vec<(&Ficha, Nivel, f32)> = todas.iter().map(|f| { let (n, t) = compara(i, f); (f, n, t) }).collect();
     let melhor = v.iter().filter(|x| x.1 > Nivel::Outra || x.2 >= 0.6).max_by(|a, b| (a.1, a.2).partial_cmp(&(b.1, b.2)).unwrap_or(std::cmp::Ordering::Equal));
     json!({
-        "nome": i.nome, "tem": i.tem(), "marcada": i.cifra.apertada && !i.cifra.marcas.is_empty(), "sugerida": melhor.map(|x| &x.0.id),
+        "nome": i.nome, "tem": i.tem(), "marcada": std::iter::once(&i.cifra).chain(i.outras.iter().map(|o| &o.cifra)).any(|c| c.apertada && !c.marcas.is_empty()), "sugerida": melhor.map(|x| &x.0.id),
         "musicas": v.iter().map(|(f, n, _)| json!({"id": f.id, "nivel": n.nome(), "tem": tira(f).tem()})).collect::<Vec<_>>()
     })
 }
@@ -280,17 +301,44 @@ pub fn poe(i: &Item, f: &mut Ficha, pede: Quais) -> Quais {
         f.letra.marcas.iter_mut().for_each(|x| x.ini = x.ini.clamp(0, d));
     }
     if q.cifra {
-        let mut c = i.cifra;
-        if tempo {
-            c.marcas.iter_mut().for_each(|x| x.ini = x.ini.clamp(0, d));
-            c.marcas.dedup_by_key(|x| x.ini);
-        } else {
-            (c.marcas, c.trechos, c.apertada, c.dividida) = (vec![], vec![], false, false);
+        let igual = |a: &str, b: &str| !a.is_empty() && crate::projeto::sem_acento(a).eq_ignore_ascii_case(&crate::projeto::sem_acento(b));
+        let primeira = (!i.cifra.texto.trim().is_empty()).then_some((i.cifra_nome, i.cifra, true));
+        for (nome, mut c, primeira) in primeira.into_iter().chain(i.outras.into_iter().map(|o| (o.nome, o.cifra, false))) {
+            if c.texto.trim().is_empty() {
+                continue;
+            }
+            if tempo {
+                c.marcas.iter_mut().for_each(|x| x.ini = x.ini.clamp(0, d));
+                c.marcas.dedup_by_key(|x| x.ini);
+            } else {
+                (c.marcas, c.trechos, c.apertada, c.dividida) = (vec![], vec![], false, false);
+            }
+            // cada uma entra no lugar da que tem o mesmo nome. As que só existem aqui ficam
+            let aqui = f.outras.iter().position(|o| igual(&nome, &o.nome));
+            let na_primeira = aqui.is_none() && (primeira || igual(&nome, &f.cifra_nome));
+            c.versao = f.cifras_mut().map(|c| c.versao).max().unwrap_or(0) + 1;
+            let (cifra, antes) = if na_primeira {
+                if f.cifra_nome.is_empty() {
+                    f.cifra_nome = nome;
+                }
+                f.cifra_sugere = Some("feita".into());
+                (&mut f.cifra, &mut f.cifra_antes)
+            } else {
+                let k = match aqui {
+                    Some(k) => k,
+                    None if f.outras.len() + 1 >= cifra::QUANTAS => continue,
+                    None => {
+                        let qual = f.outras.iter().map(|o| o.qual).max().unwrap_or(0) + 1;
+                        f.outras.push(cifra::Outra { qual, nome, ..Default::default() });
+                        f.outras.len() - 1
+                    }
+                };
+                let o = &mut f.outras[k];
+                (&mut o.cifra, &mut o.antes)
+            };
+            let velha = std::mem::replace(cifra, c);
+            *antes = (!velha.texto.trim().is_empty()).then_some(velha);
         }
-        c.versao = f.cifra.versao + 1;
-        let antes = std::mem::replace(&mut f.cifra, c);
-        f.cifra_antes = (!antes.texto.trim().is_empty()).then_some(antes);
-        f.cifra_sugere = Some("feita".into());
     }
     q
 }
@@ -316,9 +364,10 @@ pub fn volta(antes: Ficha, f: &mut Ficha, q: Quais) -> R<()> {
         f.letra = antes.letra;
     }
     if q.cifra {
-        let versao = f.cifra.versao + 1;
-        (f.cifra, f.cifra_antes, f.cifra_sugere) = (antes.cifra, antes.cifra_antes, antes.cifra_sugere);
+        let versao = f.cifras_mut().map(|c| c.versao).max().unwrap_or(0) + 1;
+        (f.cifra, f.cifra_antes, f.cifra_sugere, f.cifra_nome, f.outras) = (antes.cifra, antes.cifra_antes, antes.cifra_sugere, antes.cifra_nome, antes.outras);
         f.cifra.versao = versao;
+        f.outras.iter_mut().for_each(|o| o.cifra.versao = versao);
     }
     Ok(())
 }

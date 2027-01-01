@@ -175,7 +175,7 @@ impl Rede {
 }
 
 fn responde(s: &mut TcpStream, cod: &str, tipo: &str, resp: &[u8], fecha: bool) -> std::io::Result<()> {
-    let mut o = format!("HTTP/1.1 {cod}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:\r\n{}\r\n", resp.len(), if fecha { "Connection: close\r\n" } else { "" }).into_bytes();
+    let mut o = format!("HTTP/1.1 {cod}\r\nContent-Type: {tipo}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:\r\n{}\r\n", resp.len(), if fecha { "Connection: close\r\n" } else { "" }).into_bytes();
     o.extend(resp);
     s.write_all(&o)
 }
@@ -262,6 +262,7 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
         let max = match caminho {
             "/api/cifras_envia" if metodo == "POST" => crate::pasta::MAIOR,
             "/api/dp_envia" if metodo == "POST" => crate::drumpad::ENVIO,
+            "/api/foto_envia" if metodo == "POST" => crate::foto::MAIOR,
             _ => 0,
         };
         let envio = max > 0;
@@ -273,7 +274,7 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
         } else if caminho.starts_with("/api/") && eu.is_empty() {
             Some(("403 Forbidden", "tela sem nome"))
         } else if tam > if envio { max } else { 2 << 20 } || !acha("transfer-encoding").is_empty() {
-            Some(("413 Payload Too Large", if envio { "Esse arquivo é grande demais. O limite é 40 MB." } else { "Isso é grande demais" }))
+            Some(("413 Payload Too Large", if envio { if max < crate::pasta::MAIOR { "Esse arquivo é grande demais" } else { "Esse arquivo é grande demais. O limite é 40 MB." } } else { "Isso é grande demais" }))
         } else {
             None
         };

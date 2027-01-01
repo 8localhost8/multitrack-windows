@@ -166,6 +166,34 @@ fn le_pagina(p: &str) -> (Option<(u32, String)>, String, u8, String) {
     (titulo, t, capo, cifra::limpa(&texto))
 }
 
+/// O texto de uma foto, com título, tom e capotraste separados como numa página da pasta.
+pub fn da_foto(t: &str, duvidas: serde_json::Value) -> serde_json::Value {
+    let (titulo, tom, capo, mut texto) = le_pagina(t);
+    let l = cifra::le(&texto);
+    let mut titulo = titulo.map(|t| t.1);
+    if titulo.is_none() {
+        (titulo, texto) = sem_titulo(&texto, &l);
+    }
+    let tom = if tom.is_empty() { l.tom } else { tom };
+    serde_json::json!({"titulo": titulo, "tom": tom, "capo": if capo == 0 { l.capo } else { capo }, "texto": texto, "duvidas": duvidas})
+}
+
+/// O nome da música (e o do autor) no alto da folha não é letra: uma ou duas linhas soltas antes do primeiro acorde.
+fn sem_titulo(t: &str, l: &cifra::Lida) -> (Option<String>, String) {
+    let ls: Vec<&str> = t.split('\n').collect();
+    let ate = ls.iter().position(|x| !x.trim().is_empty() && cifra::e_de_acordes(x)).unwrap_or(0);
+    let alto: Vec<&cifra::Linha> = l.linhas.iter().filter(|x| x.i < ate).collect();
+    let solta = |i: usize| ls[i].trim().is_empty() || !alto.iter().any(|x| x.i == i);
+    match alto.as_slice() {
+        v @ ([_] | [_, _]) if v.iter().all(|x| x.tipo == "verso" && x.acordes.is_empty()) && v[v.len() - 1].i + 1 < ate && solta(v[v.len() - 1].i + 1) => {
+            let nome = v.iter().map(|x| x.texto.trim()).collect::<Vec<_>>().join(" / ");
+            let fica: Vec<&str> = (0..ls.len()).filter(|i| !v.iter().any(|x| x.i == *i)).map(|i| ls[i]).collect();
+            (Some(nome), fica.join("\n").trim_start_matches('\n').to_string())
+        }
+        _ => (None, t.to_string()),
+    }
+}
+
 /// O índice, a partir do texto do PDF (páginas separadas por `\f`).
 pub fn le(texto: &str) -> Vec<Pagina> {
     let mut v: Vec<Pagina> = vec![];

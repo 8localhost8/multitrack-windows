@@ -201,7 +201,7 @@ parte "Configurar pela web"
 pede inventado; if deu; then ruim "comando que não existe é recusado"; else bom "comando que não existe é recusado"; fi
 pede fecha; nega "encerrar de vez, só no computador"
 sleep 1; kill -0 "$app" 2>/dev/null || { ruim "o programa continua aberto"; exit 1; }
-for c in holy apaga completa poe_capa soma pacote saida_som atualiza inicia_junto cifras_pasta cifras_usa cifras_responde cifra_desfaz apaga_desfaz; do
+for c in holy apaga completa poe_capa soma pacote saida_som atualiza inicia_junto cifras_pasta cifras_usa cifras_responde cifra_desfaz cifra_outra apaga_desfaz; do
   pede "$c"
   if [ "$cod" = 000 ] || [[ "$resp" == *"no computador"* || "$resp" == "comando desconhecido" ]]; then ruim "liberado na web: $c" "$cod $resp"; else bom "liberado na web: $c"; fi
 done
@@ -410,6 +410,42 @@ vale "fim de linha do Windows vira o comum" '.cifra.texto | contains("\r") | not
 pede cifra_salva '{"id":"não existe","texto":"","tom":"","capo":0,"marcas":[],"veloc":1,"versao":0}'; nega "não salva em música que não existe"
 salva "" '[]' 3 "$pequena"; vale "salva em música que não está aberta" '.cifra.capo == 3'
 salva; vale "volta à cifra do teste" --argjson m "$marcas" '.cifra.marcas == $m'
+
+parte "Várias cifras na mesma música"
+outra() { pede cifra_outra "$(corpo --arg i "$id" --arg a "$1" --arg n "${2:-}" --argjson q "${3:-0}" '{id: $i, acao: $a, nome: $n, qual: $q}')"; }
+pede estado; cv="$(q .cifraV)"
+outra cria Guitarra; vale "cria a cifra da guitarra, vazia" '.qual > 0 and .cifra.texto == "" and ([.cifras[].nome] == ["", "Guitarra"])'
+gt="$(q .qual)"; gtv="$(q .cifra.versao)"
+pede estado; vale "as outras telas ficam sabendo" --argjson c "$cv" '.cifraV != $c'
+outra cria guitarra; nega "não cria duas com o mesmo nome"
+printf 'E\nSó da guitarra\n' >"$t/gt.txt"
+pede cifra_salva "$(corpo --arg i "$id" --rawfile t "$t/gt.txt" --argjson q "$gt" --argjson w "$gtv" --argjson v "$veloc" '{id: $i, qual: $q, texto: $t, tom: "E", capo: 4, marcas: [{ini: 48000, linha: 1}], veloc: $v, versao: $w, apertada: true}')"
+vale "cada cifra com o seu texto, tom e marcação" --argjson m "$marcas" '.cifras[0].cifra.tom == "G" and .cifras[0].cifra.marcas == $m and .cifras[1].cifra.tom == "E" and .cifras[1].cifra.capo == 4 and (.cifras[1].cifra.marcas | length == 1)'
+outra nome Violão 0; vale "dá nome à primeira" '[.cifras[].nome] == ["Violão", "Guitarra"]'
+if jq -e '(.cifrasOutras | length == 1) and .cifraNome == "Violão" and .cifra.tom == "G"' "$pasta/musicas/$id/musica.json" >/dev/null; then bom "as duas ficam gravadas na ficha"; else ruim "as duas ficam gravadas na ficha"; fi
+outra tira "" "$gt"; vale "apaga só a da guitarra" --argjson m "$marcas" '(.cifras | length == 1) and .cifra.marcas == $m'
+outra tira "" 0; nega "a única cifra não some por aqui"
+
+parte "Cifra por foto"
+foto() { cru -H "x-eu: $eu" -H "x-nome: $2" --data-binary "@$1" "$url/api/foto_envia"; }
+printf 'isto não é uma foto' >"$t/nada.jpg"
+pede foto_tem; vale "sem o leitor, diz que falta baixar" '. == false'
+foto "$t/nada.jpg" p0; nega "sem o leitor, a foto é recusada"
+if [ -n "${LEITOR_FOTO:-}" ] && command -v convert >/dev/null; then
+  mkdir -p "$pasta/foto"; cp "$LEITOR_FOTO"/*.onnx "$pasta/foto/"
+  pede foto_tem; vale "com o leitor no lugar, está pronto" '. == true'
+  foto "$t/nada.jpg" p1; nega "o que não é foto é recusado"
+  head -c 13000000 /dev/zero >"$t/enorme.jpg"; foto "$t/enorme.jpg" p2; nega "foto grande demais é recusada"
+  printf 'G            D/F#\nPrimeira linha do teste\nEm7          C\nSegunda linha do teste\n\nG              D\nCanta o refrão agora\nA7M        C9\nA banda inteira vai junto\n' >"$t/folha.txt"
+  convert -background white -fill black -font DejaVu-Sans-Mono -pointsize 46 label:"$(cat "$t/folha.txt")" -bordercolor white -border 120 -rotate 1.2 -quality 88 "$t/folha.jpg"
+  espera=400; ini_f=$SECONDS; foto "$t/folha.jpg" p3
+  vale "lê a folha, com os acordes em cima da letra certa" '(.texto | split("\n") | map(select(test("\\S")) | gsub("^ +| +$"; ""))) as $l | ($l | index("Primeira linha do teste")) as $i | $i > 0 and ($l[$i - 1] | split(" ") | map(select(. != "")) == ["G", "D/F#"]) and ($l | index("Canta o refrão agora")) != null'
+  echo "        $((SECONDS - ini_f)) s"; espera=30
+  pede foto_lida '{"pedido":"p3"}'; vale "quem perdeu a resposta busca depois" '.texto | contains("Primeira linha do teste")'
+  pede foto_lida '{"pedido":"de outro"}'; vale "o resultado de um não vai para o outro" '. == null'
+  if [ -z "$(find "$pasta" -maxdepth 1 -name 'foto-*')" ]; then bom "a foto não fica guardada"; else ruim "a foto não fica guardada"; fi
+  le_cifra; vale "ler a foto não muda a cifra sozinho" --argjson m "$marcas" '.cifra.marcas == $m'
+else aviso "leitura de foto não testada: diga a pasta do leitor em LEITOR_FOTO"; fi
 
 parte "Cifra seguindo a música"
 faz() { pede faz "$(corpo --arg o "$1" --argjson v "${2:-null}" '{o: $o, v: $v}')"; }

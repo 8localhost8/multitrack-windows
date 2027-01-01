@@ -19,6 +19,24 @@ pub struct Marca {
     pub ini: i64,
     pub linha: usize,
 }
+/// Mais uma cifra da mesma música: a da guitarra, a do teclado...
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Outra {
+    /// nunca 0, que é a primeira cifra da música
+    pub qual: u32,
+    pub nome: String,
+    pub cifra: Cifra,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antes: Option<Cifra>,
+}
+/// Quantas cifras cabem numa música, com a primeira.
+pub const QUANTAS: usize = 12;
+/// Nome de instrumento, numa linha só.
+pub fn nome_certo(n: &str) -> String {
+    n.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(24).collect::<String>().trim().into()
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Cifra {

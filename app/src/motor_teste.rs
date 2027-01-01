@@ -44,6 +44,8 @@ fn ficha() -> (Ficha, Arc<Vec<Faixa>>) {
         unsafe { atexit(limpa) };
         let b = Biblioteca::nova(provisoria()).unwrap();
         let mut f = b.importa(&dir("../teste-rivais/musica-teste"), &|_| {}).unwrap().remove(0);
+        // com o reconhecedor de voz instalado (MULTITRACK_FALA), a importação já acha partes sozinha
+        f.partes.clear();
         for (n, c) in [("Intro", 1), ("Verso 1", 5), ("Refrão", 21), ("Verso 2", 29), ("Refrão", 45), ("Ponte", 53), ("Refrão", 69), ("Final", 85)] {
             f.partes.push(Parte { nome: n.into(), ini: (c - 1) * 96000 });
         }

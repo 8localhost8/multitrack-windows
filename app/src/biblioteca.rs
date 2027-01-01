@@ -1,6 +1,6 @@
 //! Músicas no disco: importar uma pasta de faixas, descobrir o andamento pelo click e salvar.
 
-use crate::cifra::Cifra;
+use crate::cifra::{Cifra, Outra};
 use crate::fonte::{longe, Origem, Som};
 use crate::motor::{Faixa, Item, Musica, SR};
 use rubato::Resampler;
@@ -177,6 +177,12 @@ pub struct Ficha {
     /// a pasta de cifras tem uma parecida: "pendente", "recusada" ou "feita"
     #[serde(default, rename = "cifraSugere")]
     pub cifra_sugere: Option<String>,
+    /// de quem é a primeira cifra; vazio = não disseram
+    #[serde(default, rename = "cifraNome", skip_serializing_if = "String::is_empty")]
+    pub cifra_nome: String,
+    /// as outras cifras da mesma música, uma por instrumento
+    #[serde(default, rename = "cifrasOutras", skip_serializing_if = "Vec::is_empty")]
+    pub outras: Vec<Outra>,
     /// a voz do app fala todas as partes, num volume só dela, mesmo com guia na multitrack
     #[serde(default, rename = "guiaApp")]
     pub guia_app: bool,
@@ -255,13 +261,48 @@ impl Ficha {
         self.partes.iter_mut().for_each(|x| g(&mut x.ini));
         self.guias.iter_mut().for_each(|x| g(&mut x.ini));
         self.letra.marcas.iter_mut().for_each(|x| g(&mut x.ini));
-        self.cifra.marcas.iter_mut().chain(self.cifra_antes.iter_mut().flat_map(|c| &mut c.marcas)).for_each(|x| g(&mut x.ini));
+        self.cifras_mut().flat_map(|c| &mut c.marcas).for_each(|x| g(&mut x.ini));
         (self.inicio, self.bpm, self.veloc) = (self.inicio * r, bpm, v);
         // música feita do zero pode ser mais comprida que as faixas
         let q = self.faixas.iter().map(|f| f.fim()).max().unwrap_or(0);
         let d = (self.duracao as f64 * antes).round() as i64;
         self.duracao = crate::tom::tamanho(if d > q + 4800 { d } else { q }, v);
         Ok(())
+    }
+    /// Todas as cifras, com as guardadas para desfazer.
+    pub fn cifras_mut(&mut self) -> impl Iterator<Item = &mut Cifra> {
+        std::iter::once(&mut self.cifra).chain(self.cifra_antes.as_mut()).chain(self.outras.iter_mut().flat_map(|o| std::iter::once(&mut o.cifra).chain(o.antes.as_mut())))
+    }
+    pub fn tem_cifra(&self) -> bool {
+        !self.cifra.texto.trim().is_empty() || self.outras.iter().any(|o| !o.cifra.texto.trim().is_empty())
+    }
+    /// Faz `f` com a cifra `qual` no lugar da primeira: quem mexe em cifra não precisa saber que há várias.
+    pub fn na_cifra<T>(&mut self, qual: u32, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if qual == 0 {
+            return f(self);
+        }
+        let i = self.outras.iter().position(|o| o.qual == qual).ok_or("Essa cifra foi apagada em outra tela")?;
+        let troca = |s: &mut Self| {
+            let o = &mut s.outras[i];
+            std::mem::swap(&mut s.cifra, &mut o.cifra);
+            std::mem::swap(&mut s.cifra_antes, &mut o.antes);
+        };
+        // a sugestão da pasta é só da primeira
+        let sugere = self.cifra_sugere.clone();
+        troca(self);
+        let r = f(self);
+        troca(self);
+        self.cifra_sugere = sugere;
+        r
+    }
+    /// Muda quando qualquer cifra muda: é como as outras telas sabem que precisam buscar de novo.
+    pub fn cifras_versao(&self) -> u64 {
+        if self.outras.is_empty() && self.cifra_nome.is_empty() {
+            return self.cifra.versao;
+        }
+        let t = self.outras.iter().fold(format!("{}|{}", self.cifra.versao, self.cifra_nome), |t, o| format!("{t}|{}|{}|{}", o.qual, o.cifra.versao, o.nome));
+        // cabe inteiro num número do JavaScript, e nunca se confunde com uma versão sozinha
+        (t.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) >> 12) | 1 << 51
     }
     /// Move e corta faixas. Se era a faixa mais comprida que dava o tamanho da música, ele acompanha.
     pub fn corta(&mut self, v: &[(String, Corte)]) {
@@ -276,7 +317,7 @@ impl Ficha {
         let d = (self.duracao as f64 * self.veloc).round() as i64;
         let novo = if (d - antes).abs() <= 4800 { depois } else { d.max(depois) };
         // nada do que já está marcado fica para fora
-        let marcas = self.partes.iter().map(|x| x.ini).chain(self.guias.iter().map(|x| x.ini)).chain(self.letra.marcas.iter().map(|x| x.ini)).chain(self.cifra.marcas.iter().map(|x| x.ini));
+        let marcas = self.partes.iter().map(|x| x.ini).chain(self.guias.iter().map(|x| x.ini)).chain(self.letra.marcas.iter().map(|x| x.ini)).chain(std::iter::once(&self.cifra).chain(self.outras.iter().map(|o| &o.cifra)).flat_map(|c| &c.marcas).map(|x| x.ini));
         let ultima = marcas.max().map_or(0, |q| (q as f64 * self.veloc) as i64 + SR as i64);
         self.duracao = crate::tom::tamanho(novo.max(ultima.min(d)), self.veloc);
     }
@@ -905,6 +946,8 @@ impl Biblioteca {
             cifra: Cifra::default(),
             cifra_antes: None,
             cifra_sugere: None,
+            cifra_nome: String::new(),
+            outras: vec![],
             guia_app: false,
             varia: false,
             inicio: 0.0,
@@ -1050,6 +1093,8 @@ impl Biblioteca {
             cifra: Cifra::default(),
             cifra_antes: None,
             cifra_sugere: None,
+            cifra_nome: String::new(),
+            outras: vec![],
             guia_app: false,
             varia: false,
             inicio: c.inicio,

@@ -6,12 +6,12 @@ use std::path::Path;
 
 type R<T> = Result<T, String>;
 
-struct Letra {
-    x: f64,
-    fim: f64,
-    y: f64,
-    tam: f64,
-    s: String,
+pub struct Letra {
+    pub x: f64,
+    pub fim: f64,
+    pub y: f64,
+    pub tam: f64,
+    pub s: String,
 }
 #[derive(Default)]
 struct Folhas {
@@ -98,7 +98,11 @@ fn palavras(l: &[Letra]) -> Vec<Palavra> {
     v
 }
 
-fn folha(mut g: Vec<Letra>) -> String {
+fn folha(g: Vec<Letra>) -> String {
+    folha_com(g, &|_| None)
+}
+/// `sabe`: se a linha nessa altura é de acordes, quando quem chama já sabe.
+pub fn folha_com(mut g: Vec<Letra>, sabe: &dyn Fn(f64) -> Option<bool>) -> String {
     g.sort_by(|a, b| a.y.total_cmp(&b.y));
     let mut ls: Vec<Vec<Letra>> = vec![];
     for x in g {
@@ -126,7 +130,7 @@ fn folha(mut g: Vec<Letra>) -> String {
     for i in (0..ls.len()).rev() {
         let (ps, y, tam) = (palavras(&ls[i]), ls[i][0].y, ls[i][0].tam);
         let junta = ps.iter().map(|p| p.letras.iter().map(|x| x.1).collect::<String>()).collect::<Vec<_>>().join(" ");
-        let de_acordes = crate::cifra::e_de_acordes(&junta);
+        let de_acordes = sabe(y).unwrap_or_else(|| crate::cifra::e_de_acordes(&junta));
         let (mut s, mut n, mut onde) = (String::new(), 0, vec![]);
         for (k, p) in ps.iter().enumerate() {
             let quer = match &baixo {
