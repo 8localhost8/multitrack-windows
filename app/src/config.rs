@@ -47,6 +47,8 @@ pub struct Item {
     pub guias: Vec<Guia>,
     #[serde(default)]
     pub guia_app: bool,
+    #[serde(default, rename = "clickPasso", skip_serializing_if = "crate::biblioteca::e_zero")]
+    pub click_passo: f64,
     #[serde(default)]
     pub cifra: Cifra,
     #[serde(default, rename = "cifraNome", skip_serializing_if = "String::is_empty")]
@@ -114,6 +116,7 @@ pub fn tira(f: &Ficha) -> Item {
         ordem: f.ordem.clone(),
         guias: f.guias.clone(),
         guia_app: f.guia_app,
+        click_passo: f.click_passo,
         cifra: f.cifra.clone(),
         cifra_nome: f.cifra_nome.clone(),
         outras: f.outras.iter().filter(|o| !o.cifra.texto.trim().is_empty()).map(|o| cifra::Outra { antes: None, ..o.clone() }).collect(),
@@ -135,7 +138,7 @@ impl Item {
     }
     /// O que este arquivo tem para dar.
     pub fn tem(&self) -> Quais {
-        Quais { partes: !self.partes.is_empty(), guias: !self.guias.is_empty() || self.guia_app, cifra: !self.cifra.texto.trim().is_empty() || self.outras.iter().any(|o| !o.cifra.texto.trim().is_empty()), letra: !self.letra.id.is_empty() }
+        Quais { partes: !self.partes.is_empty(), guias: !self.guias.is_empty() || self.guia_app || self.click_passo > 0.0, cifra: !self.cifra.texto.trim().is_empty() || self.outras.iter().any(|o| !o.cifra.texto.trim().is_empty()), letra: !self.letra.id.is_empty() }
     }
     pub fn vazio(&self) -> bool {
         self.tem() == Quais::default()
@@ -156,6 +159,9 @@ impl Item {
         }
         (self.tempos, self.den) = (self.tempos.clamp(1, 12), if self.den == 8 { 8 } else { 4 });
         self.tom = crate::projeto::tom(&self.tom).unwrap_or_default();
+        if !crate::motor::PASSOS.contains(&self.click_passo) {
+            self.click_passo = 0.0;
+        }
         if self.outras.len() >= cifra::QUANTAS {
             return Err(ruim());
         }
@@ -294,6 +300,10 @@ pub fn poe(i: &Item, f: &mut Ficha, pede: Quais) -> Quais {
     let d = f.duracao;
     if q.guias {
         (f.guias, f.guia_app) = (i.guias, i.guia_app);
+        // arquivo de versão antiga não diz nada do click: fica o que a música já tinha
+        if i.click_passo > 0.0 {
+            f.poe_click(i.click_passo);
+        }
         f.guias.iter_mut().for_each(|x| x.ini = x.ini.clamp(0, d));
     }
     if q.letra {
@@ -359,6 +369,9 @@ pub fn volta(antes: Ficha, f: &mut Ficha, q: Quais) -> R<()> {
     }
     if q.guias {
         (f.guias, f.guia_app) = (antes.guias, antes.guia_app);
+        if f.click_passo != antes.click_passo {
+            f.poe_click(antes.click_passo);
+        }
     }
     if q.letra {
         f.letra = antes.letra;

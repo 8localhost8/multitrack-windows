@@ -142,6 +142,9 @@ fn quatro() -> i64 {
 fn um() -> f64 {
     1.0
 }
+pub fn e_zero(x: &f64) -> bool {
+    *x == 0.0
+}
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Ficha {
@@ -186,6 +189,9 @@ pub struct Ficha {
     /// a voz do app fala todas as partes, num volume só dela, mesmo com guia na multitrack
     #[serde(default, rename = "guiaApp")]
     pub guia_app: bool,
+    /// o click do app toca no lugar do que veio na multitrack, batendo a cada tantos tempos; 0 = como sempre
+    #[serde(default, rename = "clickPasso", skip_serializing_if = "e_zero")]
+    pub click_passo: f64,
     /// o projeto muda de andamento no meio: a grade só vale no trecho principal
     #[serde(default)]
     pub varia: bool,
@@ -204,6 +210,14 @@ pub struct Ficha {
 }
 
 impl Ficha {
+    /// O click do app no lugar do que veio na multitrack; com 0, volta o dela. Quem sai fica mudo, para não baterem os dois.
+    pub fn poe_click(&mut self, passo: f64) {
+        let liga = passo > 0.0;
+        if liga != (self.click_passo > 0.0) {
+            self.faixas.iter_mut().filter(|x| e_click(&x.nome)).for_each(|x| x.mudo = liga);
+        }
+        self.click_passo = passo;
+    }
     /// Partes com começo e fim; se a primeira marca não é no zero, existe um "Início" sem voz.
     pub fn blocos(&self) -> Vec<(String, i64, i64)> {
         let mut p = self.partes.clone();
@@ -365,6 +379,7 @@ impl Ficha {
             vozes,
             tem_guia: !self.guia_app && self.faixas.iter().any(|x| x.guia == Some(true)),
             guia_app: self.guia_app,
+            passo: crate::motor::passo_certo(self.click_passo, self.tempos.clamp(1, 12)),
         }
     }
 }
@@ -949,6 +964,7 @@ impl Biblioteca {
             cifra_nome: String::new(),
             outras: vec![],
             guia_app: false,
+            click_passo: 0.0,
             varia: false,
             inicio: 0.0,
             duracao,
@@ -1096,6 +1112,7 @@ impl Biblioteca {
             cifra_nome: String::new(),
             outras: vec![],
             guia_app: false,
+            click_passo: 0.0,
             varia: false,
             inicio: c.inicio,
             duracao,

@@ -88,9 +88,28 @@ pub struct Musica {
     pub tem_guia: bool,
     /// a pessoa escolheu a guia do app nesta música: ela fala o nome de todas as partes
     pub guia_app: bool,
+    /// de quantos em quantos tempos o click do app bate: 0,5 é o dobro, 2 é a metade
+    pub passo: f64,
+}
+
+/// Os passos que a pessoa pode escolher; 0 = o click de sempre.
+pub const PASSOS: [f64; 6] = [0.0, 0.5, 1.0, 2.0, 3.0, 4.0];
+/// O passo do click que cabe no compasso: sem caber certinho, o click trocaria de lugar a cada compasso.
+pub fn passo_certo(passo: f64, tempos: i64) -> f64 {
+    if passo == 0.5 || ([2.0, 3.0, 4.0].contains(&passo) && tempos % passo as i64 == 0) { passo } else { 1.0 }
 }
 
 impl Musica {
+    /// Contagem de entrada: (quantos números por compasso, tempos da música em cada número).
+    fn conta(&self) -> (i64, i64) {
+        let p = self.passo.max(1.0) as i64;
+        // click mais lento que ainda dá três batidas por compasso: conta junto com ele
+        if p > 1 && self.tempos / p >= 3 {
+            return ((self.tempos / p).min(6), p);
+        }
+        let n = self.tempos.clamp(1, 6);
+        (if n > p { n - n % p } else { n }, 1)
+    }
     fn guia_em(&self, q: i64) -> Option<usize> {
         self.guias.iter().find(|g| (g.0 - q).abs() < 1000).map(|g| g.1)
     }
@@ -515,16 +534,16 @@ impl Motor {
         self.contagem = None;
         if comps > 0 && self.pos0 == 0 && m.batida > 0.0 {
             // a contagem encosta no primeiro tempo 1, mesmo se a música tem silêncio antes
-            let n = m.tempos.clamp(1, 6);
-            let total = n * comps;
+            let (n, cada) = m.conta();
+            let (total, batida) = (n * comps, m.batida * cada as f64);
             let antes = (m.inicio.round() as i64 - q).max(0);
-            let alvo = t + ((total as f64 * m.batida) as i64).max(antes);
+            let alvo = t + ((total as f64 * batida) as i64).max(antes);
             t = alvo - antes;
-            self.contagem = Some((alvo, total));
+            self.contagem = Some((alvo, total * cada));
             // guia marcada logo no começo fala no lugar do "um, dois"
             let guia = if self.painel.guias.load(Relaxed) && n > 2 { m.guia_em(m.inicio.round() as i64) } else { None };
             for i in 0..total {
-                let quando = alvo - ((total - i) as f64 * m.batida).round() as i64;
+                let quando = alvo - ((total - i) as f64 * batida).round() as i64;
                 let (volta, tempo) = (i / n, i % n);
                 let ultima = volta == comps - 1;
                 if ultima && guia.is_some() && tempo < n - 2 {
@@ -1115,11 +1134,12 @@ impl Motor {
             let sub = p.click_sub.load(Relaxed).clamp(1, 4) as i64;
             let sons = &self.clicks[(p.click_som.load(Relaxed) as usize).min(self.clicks.len() - 1)];
             let forte = p.click_forte.load(Relaxed);
+            let por_compasso = ((m.tempos as f64 / m.passo).round() as i64).max(1);
             let toque = |q: f64, inicio: f64| {
-                let passo = m.batida / sub as f64;
+                let passo = m.batida * m.passo / sub as f64;
                 let k = ((q - inicio) / passo + 1e-6).floor();
                 let i = (q - (inicio + k * passo).round()).max(0.0) as usize;
-                let k = (k as i64).rem_euclid(m.tempos * sub);
+                let k = (k as i64).rem_euclid(por_compasso * sub);
                 let tipo = if k == 0 && forte { 0 } else if k % sub == 0 { 1 } else { 2 };
                 sons[tipo].get(i).copied().unwrap_or(0.0)
             };

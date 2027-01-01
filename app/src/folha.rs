@@ -164,8 +164,71 @@ pub fn folha_com(mut g: Vec<Letra>, sabe: &dyn Fn(f64) -> Option<bool>) -> Strin
     sai.join("\n")
 }
 
+/// Onde a folha se divide em duas colunas, como na impressão dos sites de cifra; e até que altura vai o cabeçalho.
+fn divisa(g: &[Letra]) -> Option<(f64, f64)> {
+    let mut v: Vec<&Letra> = g.iter().collect();
+    v.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut ls: Vec<Vec<&Letra>> = vec![];
+    for x in v {
+        match ls.last_mut() {
+            Some(l) if (x.y - l[0].y).abs() < x.tam.max(l[0].tam) * 0.35 => l.push(x),
+            _ => ls.push(vec![x]),
+        }
+    }
+    ls.iter_mut().for_each(|l| l.sort_by(|a, b| a.x.total_cmp(&b.x)));
+    let (x0, x1) = g.iter().fold((f64::MAX, f64::MIN), |(a, b), l| (a.min(l.x), b.max(l.fim)));
+    // a segunda coluna é uma margem: muitas linhas começam no mesmo lugar, depois de um vão
+    let mut margens: Vec<f64> = vec![];
+    for l in &ls {
+        margens.extend(l.windows(2).filter(|w| w[1].x - w[0].fim > w[1].tam * 0.8).map(|w| w[1].x));
+        margens.push(l[0].x);
+    }
+    margens.retain(|x| (0.3..0.75).contains(&((x - x0) / (x1 - x0))));
+    let quantas = |m: f64| margens.iter().filter(|x| (**x - m).abs() < 2.0).count();
+    let m = margens.iter().copied().max_by_key(|m| quantas(*m))?;
+    if quantas(m) < 8 {
+        return None;
+    }
+    let corte = m - 1.0;
+    let passa = |l: &Vec<&Letra>| l.iter().any(|x| x.x < corte && x.fim > corte) || l.windows(2).any(|w| w[0].x < corte && w[1].x >= corte && w[1].x - w[0].fim < w[1].tam * 0.6);
+    // título e tom, no alto, podem ir de um lado ao outro
+    let topo = ls.iter().take(8).rposition(passa).map_or(0, |i| i + 1);
+    let resto = &ls[topo..];
+    let (de_la, de_ca) = (resto.iter().filter(|l| l[l.len() - 1].x >= corte).count(), resto.iter().filter(|l| l[0].x < corte).count());
+    if resto.iter().any(passa) || de_la < 8 || de_ca < 8 || quantas(m) * 2 < de_la {
+        return None;
+    }
+    Some((corte, if topo == 0 { f64::MIN } else { ls[topo - 1].iter().map(|l| l.y).fold(f64::MIN, f64::max) }))
+}
+/// Uma página de cifra avulsa: se tiver duas colunas, a da esquerda vem antes.
+fn folha_avulsa(g: Vec<Letra>) -> String {
+    let Some((corte, alto)) = divisa(&g) else { return folha(g) };
+    let (cima, resto): (Vec<_>, Vec<_>) = g.into_iter().partition(|l| l.y <= alto);
+    let (ca, la): (Vec<_>, Vec<_>) = resto.into_iter().partition(|l| l.x < corte);
+    junta([cima, ca, la].into_iter().filter(|v| !v.is_empty()).map(folha))
+}
+/// Junta colunas ou páginas. Se a folha virou entre o acorde e a letra, os dois continuam grudados.
+pub fn junta(v: impl IntoIterator<Item = String>) -> String {
+    let mut t = String::new();
+    for x in v {
+        let x = x.trim_matches('\n');
+        if !t.is_empty() {
+            t += if t.lines().last().is_some_and(crate::cifra::e_de_acordes) && !x.lines().next().is_some_and(crate::cifra::e_de_acordes) { "\n" } else { "\n\n" };
+        }
+        t += x;
+    }
+    t
+}
+
 /// O texto de todas as páginas, separadas como o `pdftotext` separa.
 pub fn le(pdf: &Path) -> R<String> {
+    le_com(pdf, folha)
+}
+/// O mesmo, para uma cifra só, que pode vir em duas colunas.
+pub fn le_avulsa(pdf: &Path) -> R<String> {
+    le_com(pdf, folha_avulsa)
+}
+fn le_com(pdf: &Path, folha: fn(Vec<Letra>) -> String) -> R<String> {
     let ruim = |_| "Não consegui ler esse PDF. Ele pode estar com defeito ou com senha.".to_string();
     // a biblioteca entra em pânico com alguns PDF tortos
     std::panic::catch_unwind(|| {
@@ -190,9 +253,56 @@ pub fn le(pdf: &Path) -> R<String> {
     }).unwrap_or(Err(())).map_err(ruim)
 }
 
+/// As folhas escaneadas de um PDF sem letras, da primeira à última. Cada uma sai em `dir`, em JPG ou como pontos crus.
+pub fn tira_fotos(pdf: &Path, dir: &Path) -> R<usize> {
+    let ruim = || "Não consegui ler esse PDF. Ele pode estar com defeito ou com senha.".to_string();
+    std::panic::catch_unwind(|| {
+        let d = Document::load(pdf).map_err(|_| ruim())?;
+        if d.is_encrypted() {
+            return Err(ruim());
+        }
+        let mut n = 0;
+        for id in d.get_pages().values().take(FOLHAS) {
+            let Ok(mut v) = d.get_page_images(*id) else { continue };
+            // marca d'água e logotipo não são folha
+            let maior = v.iter().map(|i| i.width * i.height).max().unwrap_or(0);
+            v.retain(|i| i.width.min(i.height) >= 300 && i.width.max(i.height) <= crate::foto::LADO as i64 && i.width * i.height * 3 >= maior);
+            for i in v {
+                let (w, h, f) = (i.width as usize, i.height as usize, i.filters.unwrap_or_default());
+                let b = match f.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                    ["DCTDecode"] => i.content.to_vec(),
+                    ["FlateDecode"] | [] if i.bits_per_component == Some(8) => {
+                        let Ok(s) = d.get_object(i.id).and_then(|o| o.as_stream()) else { continue };
+                        let Ok(c) = s.decompressed_content().or_else(|_| if f.is_empty() { Ok(i.content.to_vec()) } else { Err(()) }) else { continue };
+                        // três cores ou só cinza; o resto é raro
+                        let cinza = c.len() == w * h && i.color_space.as_deref() != Some("Indexed");
+                        let tipo = if c.len() == w * h * 3 { "P6" } else if cinza { "P5" } else { continue };
+                        [format!("{tipo} {w} {h} 255\n").into_bytes(), c].concat()
+                    }
+                    _ => continue,
+                };
+                std::fs::write(dir.join(format!("folha-{n}")), b).map_err(|e| e.to_string())?;
+                n += 1;
+                if n == FOLHAS {
+                    return Ok(n);
+                }
+            }
+        }
+        Ok(n)
+    }).unwrap_or_else(|_| Err(ruim()))
+}
+/// Uma cifra avulsa não passa disso.
+pub const FOLHAS: usize = 8;
+
 /// `multitrack --le-pdf entra.pdf sai.txt`: em outro processo, um PDF ruim não leva o programa junto.
 pub fn se_pediram() {
     let a: Vec<_> = std::env::args_os().collect();
+    if a.len() == 4 && (a[1] == "--le-cifra-pdf" || a[1] == "--fotos-do-pdf") {
+        std::panic::set_hook(Box::new(|_| {}));
+        let (pdf, sai) = (Path::new(&a[2]), Path::new(&a[3]));
+        let ok = if a[1] == "--fotos-do-pdf" { tira_fotos(pdf, sai).is_ok() } else { le_avulsa(pdf).is_ok_and(|t| std::fs::write(sai, t).is_ok()) };
+        std::process::exit(!ok as i32);
+    }
     if a.len() == 4 && a[1] == "--le-pdf" {
         std::panic::set_hook(Box::new(|_| {})); // nada do PDF pode ir para o registro
         let ok = le(Path::new(&a[2])).is_ok_and(|t| std::fs::write(&a[3], t).is_ok());
@@ -203,6 +313,32 @@ pub fn se_pediram() {
 #[cfg(test)]
 mod teste {
     use super::*;
+
+    #[test]
+    fn cifra_em_duas_colunas() {
+        let mut v = vec![];
+        linha(&mut v, 40.0, 40.0, "Rio de Luz, da Banda Inventada, com um título comprido que atravessa a folha");
+        for i in 0..10 {
+            let y = 80.0 + 30.0 * i as f64;
+            for (x, n) in [(40.0, i), (320.0, i + 10)] {
+                linha(&mut v, x, y, "G      D");
+                linha(&mut v, x, y + 14.0, &format!("verso {n} da casa"));
+            }
+        }
+        let t = folha_avulsa(v);
+        let versos: Vec<&str> = t.lines().filter(|l| l.contains("verso")).collect();
+        assert_eq!(versos, (0..20).map(|n| format!("verso {n} da casa")).collect::<Vec<_>>());
+        assert!(t.starts_with("Rio de Luz") && t.lines().filter(|l| crate::cifra::e_de_acordes(l)).count() == 20, "{t}");
+        // uma coluna só, com acordes bem separados, não é dividida
+        let mut v = vec![];
+        for i in 0..12 {
+            linha(&mut v, 40.0, 80.0 + 30.0 * i as f64, "G                                                  D");
+            linha(&mut v, 40.0, 94.0 + 30.0 * i as f64, "um verso comprido que passa do meio da folha inteira sem parar");
+        }
+        assert!(divisa(&v).is_none());
+        // a folha virou entre o acorde e a letra
+        assert_eq!(junta(["Um verso\nG   D".into(), "Outro verso".into(), "Refrão".into()]), "Um verso\nG   D\nOutro verso\n\nRefrão");
+    }
 
     /// Uma linha a partir de `x`, com letra fina e letra larga, como numa folha de verdade.
     fn linha(v: &mut Vec<Letra>, x: f64, y: f64, t: &str) -> Vec<f64> {

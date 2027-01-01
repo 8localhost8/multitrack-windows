@@ -348,6 +348,17 @@ fn extrai(pdf: &Path, txt: &Path) -> R<String> {
     if cfg!(test) {
         return crate::folha::le(pdf);
     }
+    filho("--le-pdf", pdf, txt)?;
+    texto_de(txt)
+}
+fn texto_de(txt: &Path) -> R<String> {
+    if txt.metadata().map_or(true, |m| m.len() > MAIOR_TEXTO) {
+        return Err(RUIM.into());
+    }
+    Ok(String::from_utf8_lossy(&std::fs::read(txt).map_err(|e| e.to_string())?).into_owned())
+}
+const RUIM: &str = "Não consegui ler esse PDF. Ele pode estar com defeito ou com senha.";
+fn filho(que: &str, pdf: &Path, sai: &Path) -> R<()> {
     let eu = std::env::current_exe().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     let mut c = {
@@ -362,7 +373,7 @@ fn extrai(pdf: &Path, txt: &Path) -> R<String> {
         c.creation_flags(0x0800_4000); // sem janela preta, prioridade baixa
         c
     };
-    let mut f = c.arg("--le-pdf").arg(pdf).arg(txt).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "Não consegui abrir o leitor de PDF")?;
+    let mut f = c.arg(que).arg(pdf).arg(sai).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "Não consegui abrir o leitor de PDF")?;
     #[cfg(windows)]
     let _cerca = crate::compacto::Cerca::nova(&mut f, 1 << 30)?;
     let fim = Instant::now() + Duration::from_secs(180);
@@ -377,10 +388,37 @@ fn extrai(pdf: &Path, txt: &Path) -> R<String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    if !r.success() || txt.metadata().map_or(true, |m| m.len() > MAIOR_TEXTO) {
-        return Err("Não consegui ler esse PDF. Ele pode estar com defeito ou com senha.".into());
+    if r.success() { Ok(()) } else { Err(RUIM.into()) }
+}
+
+/// Uma cifra avulsa em PDF: `Ok(Ok(texto))`, ou as folhas escaneadas, para o leitor de fotos.
+pub fn avulsa(pdf: &Path, dir: &Path) -> R<Result<Value, Vec<std::path::PathBuf>>> {
+    let txt = dir.join("cifra.txt");
+    let t = if cfg!(test) {
+        crate::folha::le_avulsa(pdf)?
+    } else {
+        filho("--le-cifra-pdf", pdf, &txt)?;
+        texto_de(&txt)?
+    };
+    let folhas: Vec<&str> = t.split('\u{c}').map(|p| p.trim_matches('\n')).filter(|p| !p.trim().is_empty()).collect();
+    if folhas.iter().flat_map(|p| p.lines()).filter(|l| !l.trim().is_empty()).count() >= 3 {
+        if folhas.len() > crate::folha::FOLHAS {
+            return Err(format!("Esse PDF tem {} páginas. Para uma pasta com várias músicas, use \"Trocar a cifra\" e depois \"Trocar a pasta de louvor\".", folhas.len()));
+        }
+        // letras que o PDF junta num desenho só
+        let t = crate::folha::junta(folhas.into_iter().map(str::to_string)).replace('\u{fb01}', "fi").replace('\u{fb02}', "fl").replace('\u{fb00}', "ff").replace('♯', "#").replace('♭', "b");
+        return Ok(Ok(da_foto(&t, json!([]))));
     }
-    Ok(String::from_utf8_lossy(&std::fs::read(txt).map_err(|e| e.to_string())?).into_owned())
+    if cfg!(test) {
+        crate::folha::tira_fotos(pdf, dir)?;
+    } else {
+        filho("--fotos-do-pdf", pdf, dir)?;
+    }
+    let v: Vec<_> = (0..crate::folha::FOLHAS).map(|i| dir.join(format!("folha-{i}"))).take_while(|p| p.exists()).collect();
+    if v.is_empty() {
+        return Err("Esse PDF não tem letras para ler. Tire uma foto da folha, ou um print da tela, e use \"Foto ou PDF da cifra\".".into());
+    }
+    Ok(Err(v))
 }
 
 /// Lê o PDF que chegou, guarda a cópia e o índice em `dir`. A pasta antiga vale até o fim.

@@ -459,6 +459,25 @@ fn muda(a: &App, m: Mudanca, salvar: bool) -> R<Value> {
     drop(g);
     Ok(a.vista(&n))
 }
+/// Troca o click só desta música: o do app, a cada `passo` tempos, ou (com 0) o que veio nela. Vale na hora, até tocando.
+fn click_da_musica(a: &App, id: &str, passo: f64) -> R<Value> {
+    let _d = a.disco.lock().unwrap();
+    let mut g = a.aberta.lock().unwrap();
+    let (f, faixas) = g.as_mut().filter(|x| x.0.id == id).ok_or(TROCOU)?;
+    if a.refazendo.load(Relaxed) {
+        return Err("Espere terminar de preparar o som e tente de novo".into());
+    }
+    if !motor::PASSOS.contains(&passo) || (passo > 0.0 && motor::passo_certo(passo, f.tempos.clamp(1, 12)) != passo) {
+        return Err("Esse click não cabe no compasso desta música".into());
+    }
+    let mut n = f.clone();
+    n.poe_click(passo);
+    a.bib.salva(&n)?;
+    a.carrega(&n, faixas.clone(), true)?;
+    *f = n.clone();
+    drop(g);
+    Ok(a.vista(&n))
+}
 /// Parte que trocou de nome no mesmo lugar: o trecho da cifra vai junto.
 fn renomeia_trechos(antes: &Ficha, n: &mut Ficha) {
     let partes = n.partes.clone();
@@ -1118,7 +1137,7 @@ fn poe_canais(a: &App, f: &Ficha) {
     }
     poe(PAD, n("padVol", 0.6), n("padGanho", 0.0), aj["padMudo"] == true, n("padLado", 0.0));
     let click = |x: &&biblioteca::FaixaInfo| projeto::sem_acento(&x.nome).split(|c: char| !c.is_alphanumeric()).any(|w| w.contains("click") || w.contains("clique") || w.contains("metron") || w == "clk" || w == "clic");
-    let on = match f.faixas.iter().find(click) {
+    let on = match f.faixas.iter().find(click).filter(|_| f.click_passo == 0.0) {
         // o click da própria música: o do programa só serve para a contagem
         Some(x) => {
             poe(CLICK, n("clickVol", 0.8), 0.0, false, 0.0);
@@ -1126,7 +1145,8 @@ fn poe_canais(a: &App, f: &Ficha) {
             !x.mudo
         }
         None => {
-            let on = aj["click"] == true;
+            // a música que escolheu o click do app tem o liga e desliga dela: não acende o click nas outras
+            let on = if f.click_passo > 0.0 { aj["clickMudo"] != true } else { aj["click"] == true };
             poe(CLICK, n("clickVol", 0.8), n("clickGanho", 0.0), !on, n("clickLado", 0.0));
             p.click.store(on, Relaxed);
             on
@@ -1786,6 +1806,32 @@ fn le_foto(a: &App, de: &mut dyn std::io::Read) -> R<Value> {
     r
 }
 
+/// Uma cifra avulsa em PDF. Com letras, é o texto do próprio PDF; escaneada, passa pelo leitor de fotos.
+fn le_pdf(a: &App, de: &mut dyn std::io::Read) -> R<Value> {
+    if a.painel.tocando.load(Relaxed) {
+        return Err(TOCANDO.into());
+    }
+    let _um = a.vez()?;
+    let diz = |m: String| *a.progresso.lock().unwrap() = m;
+    let dir = a.arq("cifra-chegando");
+    let _ = std::fs::remove_dir_all(&dir); // sobra de quando o programa fechou no meio
+    let r = (|| {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let pdf = dir.join("cifra.pdf");
+        pasta::recebe(de, &pdf, Duration::from_secs(300), &|_| {})?;
+        diz("Lendo o PDF...".into());
+        match pasta::avulsa(&pdf, &dir)? {
+            Ok(v) => Ok(v),
+            // a tela oferece baixar o leitor e manda de novo
+            Err(_) if !foto::tem() => Ok(json!({"precisaLeitor": true})),
+            Err(folhas) => foto::le_folhas(&folhas, &dir, &diz),
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    a.progresso.lock().unwrap().clear();
+    r
+}
+
 /// Toca os dois lados da saída: a voz nos fones e o pad na banda.
 fn som_teste(a: &Arc<App>) -> R<()> {
     let i = vozes::acha(&a.jogo().nomes, "Refrão").unwrap_or(0);
@@ -1912,9 +1958,9 @@ fn da_rede(a: &Arc<App>) -> rede::Atende {
             if qual == "dp_envia" {
                 return drumpad::recebe(&c, de, nome, onde);
             }
-            if qual == "foto_envia" {
+            if qual == "foto_envia" || qual == "cifra_pdf_envia" {
                 // a leitura demora: se o celular apagar a tela no meio, ele busca o resultado depois
-                let r = le_foto(&c, de);
+                let r = if qual == "foto_envia" { le_foto(&c, de) } else { le_pdf(&c, de) };
                 *c.foto.lock().unwrap() = Some((nome.to_string(), r.clone()));
                 return r;
             }
@@ -1977,7 +2023,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     let qual = v["qual"].as_u64().unwrap_or(0) as u32;
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "apaga_tudo" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "apaga_tudo" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "click_musica" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -2124,6 +2170,11 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
             let b = base64::engine::general_purpose::STANDARD.decode(le::<String>(&v, "dados")?).map_err(|_| "Não consegui abrir essa foto")?;
             le_foto(a, &mut b.as_slice())
         }
+        "cifra_pdf" => {
+            use base64::Engine;
+            let b = base64::engine::general_purpose::STANDARD.decode(le::<String>(&v, "dados")?).map_err(|_| "Não consegui abrir esse PDF")?;
+            le_pdf(a, &mut b.as_slice())
+        }
         // o resultado de uma foto mandada pela rede, para quem perdeu a resposta
         "foto_lida" => {
             let pediu: String = le(&v, "pedido")?;
@@ -2235,6 +2286,10 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         "muda" => {
             a.livre(eu)?;
             muda(a, le(&v, "m")?, le(&v, "salvar")?)
+        }
+        "click_musica" => {
+            a.livre(eu)?;
+            click_da_musica(a, &le::<String>(&v, "id")?, le(&v, "passo")?)
         }
         "renomeia" => {
             let (id, nome, tom): (String, String, String) = (le(&v, "id")?, le(&v, "nome")?, le(&v, "tom")?);
@@ -2998,6 +3053,44 @@ mod teste {
         assert_eq!(nova_pasta(&a, &mut &b"%PDF-"[..], "x").unwrap_err(), TOCANDO);
     }
     #[test]
+    fn click_do_app_so_numa_musica() {
+        let (c, a, _m) = app("clickmusica");
+        let pasta = c.0.join("Com Click");
+        std::fs::create_dir_all(&pasta).unwrap();
+        for nome in ["Click.wav", "Voz.wav"] {
+            let n = 48000 * 8u32;
+            let mut b = [b"RIFF".as_slice(), &(36 + n).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(), &48000u32.to_le_bytes(), &96000u32.to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &n.to_le_bytes()].concat();
+            b.extend((0..n / 2).flat_map(|i| ((i % 100 * 20) as i16).to_le_bytes()));
+            std::fs::write(pasta.join(nome), b).unwrap();
+        }
+        let id = pc(&a, "importa", json!({"caminhos": [pasta.to_string_lossy()]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let mut f = a.bib.ficha(&id).unwrap();
+        (f.bpm, f.tempos, f.den) = (348.0, 12, 8);
+        a.bib.salva(&f).unwrap();
+        let pede = |p: f64| web(&a, "click_musica", json!({"id": id, "passo": p}));
+        assert!(pede(2.0).is_err(), "só na música aberta");
+        pc(&a, "abre", json!({"id": id})).unwrap();
+        let mudos = || a.bib.ficha(&id).unwrap().faixas.iter().map(|x| (x.nome.contains("Click"), x.mudo)).collect::<std::collections::BTreeMap<_, _>>();
+        let toca = || { poe_canais(&a, &a.bib.ficha(&id).unwrap()); (a.painel.click.load(Relaxed), a.painel.calado[CLICK].load(Relaxed)) };
+        assert!(!mudos()[&true] && !toca().0);
+        a.painel.tocando.store(true, Relaxed); // vale com a música tocando
+        let v = pede(4.0).unwrap();
+        assert_eq!((&v["clickPasso"], &v["bpm"], mudos()[&true], mudos()[&false]), (&json!(4.0), &json!(348.0), true, false));
+        assert_eq!(toca(), (true, false), "toca mesmo com o click das outras desligado");
+        pc(&a, "salva_ajustes", json!({"v": {"clickMudo": true}})).unwrap();
+        assert_eq!(toca(), (false, true));
+        assert!(pede(5.0).is_err() && pede(-1.0).is_err());
+        a.painel.tocando.store(false, Relaxed);
+        // vai no arquivo de configuração, e a edição das partes não apaga
+        let item = web(&a, "config_tira", json!({"ids": [id]})).unwrap()["musicas"][0].clone();
+        assert_eq!(item["clickPasso"], json!(4.0));
+        assert!(pede(0.0).unwrap()["clickPasso"].is_null() && !mudos()[&true] && !toca().0);
+        web(&a, "config_usa", json!({"id": id, "item": item, "quais": {"partes": false, "guias": true, "cifra": false, "letra": false}})).unwrap();
+        assert!(a.bib.ficha(&id).unwrap().click_passo == 4.0 && mudos()[&true]);
+        web(&a, "config_desfaz", json!({"id": id})).unwrap();
+        assert!(a.bib.ficha(&id).unwrap().click_passo == 0.0 && !mudos()[&true]);
+    }
+    #[test]
     fn painel_ligado_por_http() {
         use std::io::{Read, Write};
         let (_c, a, _m) = app("painel");
@@ -3033,6 +3126,20 @@ mod teste {
             assert_eq!(std::fs::read(a.arq("cifras/pasta.pdf")).unwrap(), pdf);
             // um PDF sem texto não estraga a pasta que já valia
             assert!(pede("cifras_envia", &pasta::teste::pdf(&[&[]]), "").contains("feito de fotos"));
+            // cifra avulsa: devolve o texto para conferir e não mexe na pasta nem na música
+            let uma = pasta::teste::pdf(&[&["Tom: G", "Capotraste na 2a casa", "G          D", "Vem o rio de luz", "Em         C9"], &["Lavar a rua"]]);
+            let t = pede("cifra_pdf_envia", &uma, "X-Nome: p1\r\n");
+            let r: Value = serde_json::from_str(t.split("\r\n\r\n").nth(1).unwrap()).unwrap_or_else(|_| panic!("{t}"));
+            assert_eq!((&r["tom"], &r["capo"], r["texto"].as_str().unwrap()), (&json!("G"), &json!(2), "Tom: G\nG          D\nVem o rio de luz\nEm         C9\nLavar a rua"));
+            assert_eq!(web(&a, "foto_lida", json!({"pedido": "p1"})).unwrap()["texto"], r["texto"]);
+            let muitas = vec![&["C  G", "Um verso", "F  C", "Outro"][..]; 9];
+            assert!(pede("cifra_pdf_envia", &pasta::teste::pdf(&muitas), "").contains("9 páginas"));
+            assert!(pede("cifra_pdf_envia", &pasta::teste::pdf(&[&[]]), "").contains("não tem letras"));
+            assert!(pede("cifra_pdf_envia", b"isto nao e pdf", "").contains("não é um PDF"));
+            assert!(!a.arq("cifra-chegando").exists() && std::fs::read(a.arq("cifras/pasta.pdf")).unwrap() == pdf);
+            a.painel.tocando.store(true, Relaxed);
+            assert!(pede("cifra_pdf_envia", &uma, "").contains("Pare a música"));
+            a.painel.tocando.store(false, Relaxed);
             let p = web(&a, "cifras_pagina", json!({"pagina": 1})).unwrap();
             assert_eq!((&p["titulo"], &p["tom"], &p["capo"], &p["escrito"], &p["confere"]), (&json!("RIO DE LUZ"), &json!("B"), &json!(4), &json!("G"), &json!(true)));
         }

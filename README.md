@@ -22,13 +22,13 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 🪄 **Partes, tom e capa automáticos** | Lê o projeto do Ableton que vem na multitrack ou ouve as faixas e a guia |
 | ✂️ **Mover e cortar faixas** | Escolhe quando cada faixa entra e termina, sem apagar o áudio |
 | 🎼 **Tom e velocidade** | Muda um sem mexer no outro |
-| 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones |
+| 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones. Toque no BPM para o click bater no dobro, na metade, 1 a cada 3 ou 1 a cada 4 tempos, sem mudar a música |
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto, e diz que parte é cada uma. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
-| 🎹 **Várias cifras e foto** | Uma música pode ter a cifra do violão, da guitarra, do teclado e outras, cada uma com o seu texto, tom e marcação. Cada aparelho abre na do instrumento dele. O app também lê a foto de uma cifra impressa e mostra ao lado do texto, para você conferir. |
+| 🎹 **Várias cifras e foto** | Uma música pode ter a cifra do violão, da guitarra, do teclado e outras, cada uma com o seu texto, tom e marcação. Cada aparelho abre na do instrumento dele. O app também lê uma cifra em PDF ou a foto de uma cifra impressa e mostra ao lado do texto, para você conferir. |
 | 🗑️ **Apagar tudo** | No lápis da música, **Apagar música**, o botão vermelho apaga também os áudios originais e as cópias, sem volta. Antes, o app mostra o que vai sumir e pede para escrever DELETAR |
 | 🎨 **Temas** | Normal ou **Multitrack UI**, com cara de mesa de som. Em **Ajustes, Tela**. Cada aparelho guarda o seu. |
 | 📤 **Exportar e importar configuração** | Guarda partes, guias e cifra num arquivo pequeno, sem o áudio, para não refazer tudo em outro computador. O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome. Fica no lápis da música e em **Ajustes** |

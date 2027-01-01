@@ -118,6 +118,9 @@ fn miolo(i: &Item) -> String {
         let outras: Vec<_> = i.outras.iter().map(|o| (&o.nome, crate::cifra::Cifra { versao: 0, ..o.cifra.clone() })).collect();
         v.as_array_mut().unwrap().push(json!([i.cifra_nome, outras]));
     }
+    if i.click_passo > 0.0 {
+        v.as_array_mut().unwrap().push(json!(i.click_passo));
+    }
     hexa(&serde_json::to_vec(&v).unwrap_or_default(), 16)
 }
 fn inteiro(i: &Item) -> String {

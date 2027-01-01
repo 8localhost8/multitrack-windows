@@ -262,6 +262,7 @@ fn atende(mut s: TcpStream, a: &Atende) -> std::io::Result<()> {
         let max = match caminho {
             "/api/cifras_envia" if metodo == "POST" => crate::pasta::MAIOR,
             "/api/dp_envia" if metodo == "POST" => crate::drumpad::ENVIO,
+            "/api/cifra_pdf_envia" if metodo == "POST" => crate::pasta::MAIOR,
             "/api/foto_envia" if metodo == "POST" => crate::foto::MAIOR,
             _ => 0,
         };

@@ -426,6 +426,38 @@ if jq -e '(.cifrasOutras | length == 1) and .cifraNome == "Violão" and .cifra.t
 outra tira "" "$gt"; vale "apaga só a da guitarra" --argjson m "$marcas" '(.cifras | length == 1) and .cifra.marcas == $m'
 outra tira "" 0; nega "a única cifra não some por aqui"
 
+parte "Cifra avulsa em PDF"
+python3 -I - "$t/avulsa.pdf" <<'FIM'
+import sys
+# uma cifra só, em duas páginas, com a folha virando entre o acorde e a letra
+pag=[["Capotraste na 3a casa","G          D","Primeira linha do PDF","Em         C9"],["Segunda linha do PDF"]]
+o=[b"<< /Type /Catalog /Pages 2 0 R >>",b"<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>",b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"]
+for i,p in enumerate(pag):
+    s="BT /F1 10 Tf 24 TL 40 780 Td "+" ".join("(%s) Tj T*"%l for l in p)+" ET"
+    o+=[b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>"%(5+i*2),("<< /Length %d >>\nstream\n%s\nendstream"%(len(s),s)).encode()]
+b=b"%PDF-1.4\n";w=[]
+for i,x in enumerate(o,1): w.append(len(b)); b+=b"%d 0 obj\n"%i+x+b"\nendobj\n"
+x=len(b); b+=b"xref\n0 %d\n0000000000 65535 f \n"%(len(o)+1)+b"".join(b"%010d 00000 n \n"%q for q in w)+b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%(len(o)+1,x)
+open(sys.argv[1],"wb").write(b)
+FIM
+avulsa() { cru -H "x-eu: $eu" -H "x-nome: $2" --data-binary "@$1" "$url/api/cifra_pdf_envia"; }
+avulsa "$t/avulsa.pdf" d1; vale "lê o PDF, com capotraste, e junta as páginas" '.capo == 3 and .texto == "G          D\nPrimeira linha do PDF\nEm         C9\nSegunda linha do PDF"'
+pede foto_lida '{"pedido":"d1"}'; vale "quem perdeu a resposta busca depois" '.texto | contains("Segunda linha do PDF")'
+printf 'isto não é um PDF' >"$t/nada.pdf"; avulsa "$t/nada.pdf" d2; nega "o que não é PDF é recusado"
+if [ ! -e "$pasta/cifra-chegando" ]; then bom "o PDF não fica guardado"; else ruim "o PDF não fica guardado"; fi
+le_cifra; vale "ler o PDF não muda a cifra sozinho" --argjson m "$marcas" '.cifra.marcas == $m'
+if command -v convert >/dev/null && convert -size 1000x1400 xc:white -pointsize 34 -fill black -annotate +80+200 "C          G" -annotate +80+250 "Folha escaneada do teste" -annotate +80+330 "F          C" -annotate +80+380 "Mais um verso do teste" "$t/escaneada.jpg" 2>/dev/null; then
+  python3 -I - "$t/escaneada.jpg" "$t/escaneada.pdf" <<'FIM'
+import sys
+j=open(sys.argv[1],"rb").read(); c=b"q 595 0 0 842 0 0 cm /I Do Q"
+o=[b"<< /Type /Catalog /Pages 2 0 R >>",b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /I 4 0 R >> >> /Contents 5 0 R >>",b"<< /Type /XObject /Subtype /Image /Width 1000 /Height 1400 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n"%len(j)+j+b"\nendstream",b"<< /Length %d >>\nstream\n"%len(c)+c+b"\nendstream"]
+b=b"%PDF-1.4\n";w=[]
+for i,x in enumerate(o,1): w.append(len(b)); b+=b"%d 0 obj\n"%i+x+b"\nendobj\n"
+x=len(b); b+=b"xref\n0 6\n0000000000 65535 f \n"+b"".join(b"%010d 00000 n \n"%q for q in w)+b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%x
+open(sys.argv[2],"wb").write(b)
+FIM
+  avulsa "$t/escaneada.pdf" d3; vale "folha escaneada, sem o leitor, pede para baixar" '.precisaLeitor == true'
+fi
 parte "Cifra por foto"
 foto() { cru -H "x-eu: $eu" -H "x-nome: $2" --data-binary "@$1" "$url/api/foto_envia"; }
 printf 'isto não é uma foto' >"$t/nada.jpg"
@@ -443,6 +475,7 @@ if [ -n "${LEITOR_FOTO:-}" ] && command -v convert >/dev/null; then
   echo "        $((SECONDS - ini_f)) s"; espera=30
   pede foto_lida '{"pedido":"p3"}'; vale "quem perdeu a resposta busca depois" '.texto | contains("Primeira linha do teste")'
   pede foto_lida '{"pedido":"de outro"}'; vale "o resultado de um não vai para o outro" '. == null'
+  if [ -f "$t/escaneada.pdf" ]; then avulsa "$t/escaneada.pdf" d4; vale "folha escaneada passa pelo leitor e vem com a imagem" '(.texto | contains("escaneada do teste")) and (.fotos | length) == 1'; fi
   if [ -z "$(find "$pasta" -maxdepth 1 -name 'foto-*')" ]; then bom "a foto não fica guardada"; else ruim "a foto não fica guardada"; fi
   le_cifra; vale "ler a foto não muda a cifra sozinho" --argjson m "$marcas" '.cifra.marcas == $m'
 else aviso "leitura de foto não testada: diga a pasta do leitor em LEITOR_FOTO"; fi

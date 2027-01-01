@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// Maior foto que entra. A tela já manda reduzida.
 pub const MAIOR: u64 = 12 << 20;
+/// Maior lado de uma folha escaneada dentro de um PDF.
+pub const LADO: usize = 7200;
 const ACHA: (&str, &str, &str) = ("acha.onnx", "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx", "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d");
 const LE: (&str, &str, &str) = ("le.onnx", "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx", "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634");
 const SEM_TEXTO: &str = "Não achei uma cifra nessa foto. Tire de novo mais de perto, com luz e sem tremer.";
@@ -62,15 +64,54 @@ struct Foto {
     cor: Vec<u8>,
 }
 impl Foto {
-    fn abre(jpg: &[u8]) -> R<Foto> {
+    /// JPG, ou os pontos crus que `folha::tira_fotos` guarda: "P6 largura altura 255" e as cores.
+    fn abre(b: &[u8]) -> R<Foto> {
+        let f = if b.starts_with(b"P5 ") || b.starts_with(b"P6 ") { Foto::crua(b) } else { Foto::jpg(b) }?;
+        if f.w < 64 || f.h < 64 {
+            return Err("Essa foto é pequena demais".into());
+        }
+        Ok(f.reduz())
+    }
+    fn crua(b: &[u8]) -> R<Foto> {
+        let le = || {
+            let n = b.iter().position(|x| *x == b'\n')?;
+            let c: Vec<usize> = std::str::from_utf8(&b[3..n]).ok()?.split(' ').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+            let (w, h, v) = (*c.first()?, *c.get(1)?, &b[n + 1..]);
+            if w > LADO || h > LADO {
+                return None;
+            }
+            let cor: Vec<u8> = if b[1] == b'5' { v.iter().flat_map(|x| [*x; 3]).collect() } else { v.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0]]).collect() };
+            (cor.len() == w * h * 3).then_some(Foto { w, h, cor })
+        };
+        le().ok_or("Não consegui abrir essa foto".into())
+    }
+    /// Folha escaneada com pontos demais: junta de quatro em quatro. Letra com mais de 30 pontos não ajuda o leitor.
+    fn reduz(self) -> Foto {
+        let k = self.w.max(self.h).div_ceil(4200);
+        if k < 2 {
+            return self;
+        }
+        let (w, h) = (self.w / k, self.h / k);
+        let mut cor = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                for c in 0..3 {
+                    let s: usize = (0..k * k).map(|i| self.cor[((y * k + i / k) * self.w + x * k + i % k) * 3 + c] as usize).sum();
+                    cor.push((s / (k * k)) as u8);
+                }
+            }
+        }
+        Foto { w, h, cor }
+    }
+    fn jpg(jpg: &[u8]) -> R<Foto> {
         use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
         let ruim = |_| "Não consegui abrir essa foto".to_string();
-        let o = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB).set_max_width(4200).set_max_height(4200);
+        let o = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB).set_max_width(LADO).set_max_height(LADO);
         let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpg), o);
         let mut cor = d.decode().map_err(ruim)?;
         let (w, h) = d.dimensions().ok_or("Não consegui abrir essa foto")?;
-        if w < 64 || h < 64 || cor.len() != w * h * 3 {
-            return Err("Essa foto é pequena demais".into());
+        if cor.len() != w * h * 3 {
+            return Err("Não consegui abrir essa foto".into());
         }
         cor.chunks_exact_mut(3).for_each(|p| p.swap(0, 2));
         Ok(Foto { w, h, cor })
@@ -560,18 +601,51 @@ pub fn recebe(dir: &Path, de: &mut dyn Read, aviso: &(dyn Fn(String) + Sync)) ->
             return Err("Não consegui abrir essa foto".into());
         }
         aviso("Lendo a foto...".into());
-        let _ = std::fs::remove_file(&sai);
-        filho(&jpg, &onde, &sai, aviso)?;
-        let v: Value = serde_json::from_slice(&std::fs::read(&sai).map_err(|_| "Não consegui ler essa foto")?).map_err(|_| "Não consegui ler essa foto")?;
-        if let Some(e) = v["erro"].as_str() {
-            return Err(e.into());
-        }
+        let v = le_arquivo(&jpg, &onde, &sai, aviso)?;
         Ok(pasta::da_foto(v["texto"].as_str().unwrap_or_default(), v["duvidas"].clone()))
     })();
     // a foto não fica guardada
     let _ = std::fs::remove_file(&jpg);
     let _ = std::fs::remove_file(&sai);
     r
+}
+fn le_arquivo(jpg: &Path, onde: &Path, sai: &Path, aviso: &(dyn Fn(String) + Sync)) -> R<Value> {
+    let _ = std::fs::remove_file(sai);
+    filho(jpg, onde, sai, aviso)?;
+    let v: Value = serde_json::from_slice(&std::fs::read(sai).map_err(|_| "Não consegui ler essa foto")?).map_err(|_| "Não consegui ler essa foto")?;
+    match v["erro"].as_str() {
+        Some(e) => Err(e.into()),
+        None => Ok(v),
+    }
+}
+/// As folhas escaneadas de um PDF, lidas uma a uma e juntadas na ordem. Folha sem cifra é pulada.
+pub fn le_folhas(folhas: &[PathBuf], dir: &Path, aviso: &(dyn Fn(String) + Sync)) -> R<Value> {
+    let onde = mora().filter(|_| tem()).ok_or("Baixe antes o leitor de fotos")?;
+    let (mut textos, mut duvidas, mut fotos, mut erro) = (vec![], vec![], vec![], String::from(SEM_TEXTO));
+    for (i, p) in folhas.iter().enumerate() {
+        let diz = |m: String| aviso(if folhas.len() > 1 { format!("Folha {} de {}. {m}", i + 1, folhas.len()) } else { m });
+        match le_arquivo(p, &onde, &dir.join("lida.json"), &diz) {
+            Ok(v) => {
+                textos.push(v["texto"].as_str().unwrap_or_default().trim_matches('\n').to_string());
+                duvidas.extend(v["duvidas"].as_array().cloned().unwrap_or_default());
+                // para conferir ao lado do texto
+                let b = std::fs::read(p).unwrap_or_default();
+                if b.starts_with(&[0xff, 0xd8]) && b.len() < 3 << 20 {
+                    use base64::Engine;
+                    fotos.push(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+                }
+            }
+            Err(e) => erro = e,
+        }
+    }
+    if textos.is_empty() {
+        return Err(erro);
+    }
+    duvidas.truncate(12);
+    let mut v = pasta::da_foto(&folha::junta(textos.iter().cloned()), json!(duvidas));
+    v["fotos"] = json!(fotos);
+    v["puladas"] = json!(folhas.len() - textos.len());
+    Ok(v)
 }
 fn filho(jpg: &Path, onde: &Path, sai: &Path, aviso: &(dyn Fn(String) + Sync)) -> R<()> {
     let eu = match std::env::var_os("MULTITRACK_PROGRAMA").filter(|_| cfg!(test)) {

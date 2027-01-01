@@ -371,6 +371,66 @@ fn click_do_app_no_tempo() {
     assert!(on.windows(2).all(|w| (w[1] as i64 - w[0] as i64 - 24000).abs() <= 12), "{on:?}");
 }
 
+/// Só o click do app, com a música em 4/4 a 120 (um tempo a cada 24000 amostras).
+fn so_click(passo: f64, tempos: i64) -> Banco {
+    let mut b = banco();
+    b.m.painel.calado[0].store(true, Relaxed);
+    b.m.painel.calado[GUIA].store(true, Relaxed);
+    b.m.painel.fala.store(2, Relaxed);
+    b.m.painel.click.store(true, Relaxed);
+    b.m.painel.click_conta.store(true, Relaxed);
+    b.m.painel.contar.store(1, Relaxed);
+    let (mut f, a) = ficha();
+    (f.click_passo, f.tempos) = (passo, tempos);
+    let mut mus = f.monta(a, &vozes().1, justas(&f));
+    mus.tem_guia = false; // para a contagem ser falada pelo app
+    b.manda(Cmd::Carrega(Arc::new(mus), false));
+    b.anda(0.2);
+    b.som.clear();
+    b.manda(Cmd::Toca);
+    b
+}
+#[test]
+fn click_mais_lento_ou_mais_rapido_sem_mexer_na_musica() {
+    for (passo, cada) in [(0.5, 12000), (1.0, 24000), (2.0, 48000), (4.0, 96000)] {
+        let mut b = so_click(passo, 4);
+        b.anda(2.05);
+        assert_eq!(b.m.k, 0);
+        // salta no meio do caminho: o click continua preso ao compasso
+        for k in [5, 2, 7, 3] {
+            b.manda(Cmd::Pula(k, false));
+            b.anda(8.0);
+        }
+        let on = ataques(&b.som, 0.05);
+        assert!(on.len() as i64 >= 30 * 48000 / cada, "{passo}: {}", on.len());
+        assert!(on.windows(2).all(|w| (w[1] as i64 - w[0] as i64 - cada).abs() <= 12), "{passo}: {on:?}");
+        // a contagem termina no tempo 1 da música, e a música não mudou de velocidade
+        let um = b.som.len() as i64 - (b.m.t - b.m.seg_t);
+        assert!(on.iter().any(|x| (*x as i64 - um).abs() < 600), "{passo}: {um} {on:?}");
+        assert_eq!(b.m.m.as_ref().unwrap().batida, 24000.0);
+    }
+}
+#[test]
+fn click_lento_conta_a_entrada_no_mesmo_passo() {
+    // 12/8: seis, quatro ou três números por compasso, e a música entra logo depois do último
+    for (passo, n) in [(2.0, 6), (3.0, 4), (4.0, 3)] {
+        let mut b = so_click(passo, 12);
+        b.anda(0.1);
+        let cada = 24000 * passo as i64;
+        assert!((b.m.seg_t - b.m.t + b.som.len() as i64 - n * cada).abs() < 600, "{passo}");
+        assert_eq!(b.m.diario.len() as i64, n, "{passo}");
+        b.anda(20.0);
+        let on = ataques(&b.som, 0.05);
+        assert!(on[0] < 700 && on.windows(2).all(|w| (w[1] as i64 - w[0] as i64 - cada).abs() <= 12), "{passo}: {on:?}");
+    }
+    // 4/4 na metade: os números de sempre, com um click a cada dois
+    let mut b = so_click(2.0, 4);
+    b.anda(0.1);
+    assert_eq!(b.m.diario.len(), 4);
+    // passo que não cabe no compasso vira o normal
+    assert_eq!([(3.0, 4), (2.0, 3), (4.0, 6), (7.0, 7), (0.5, 5)].map(|(p, t)| crate::motor::passo_certo(p, t)), [1.0, 1.0, 1.0, 1.0, 0.5]);
+}
+
 #[test]
 fn salto_no_fim_da_parte() {
     let mut b = banco();
