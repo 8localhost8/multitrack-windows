@@ -28,6 +28,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |
 | 📁 **Músicas pelo celular** | Navega nas pastas e pendrives do computador, escolhe as músicas e já põe no repertório |
 | 🎸 **Cifra** | Mostra a folha inteira e destaca a linha que está sendo cantada, até quando a música salta. Você marca uma vez, cantando junto, e diz que parte é cada uma. Mudou o tom, mudam os acordes. Com **Tom de acordo com a cifra** ligado em Ajustes, a música é que vai para o tom da cifra. Procura a cifra na sua pasta em PDF e pergunta se é aquela |
+| 🗑️ **Apagar tudo** | No lápis da música, **Apagar música**, o botão vermelho apaga também os áudios originais e as cópias, sem volta. Antes, o app mostra o que vai sumir e pede para escrever DELETAR |
 | 🎨 **Temas** | Normal ou **Multitrack UI**, com cara de mesa de som. Em **Ajustes, Tela**. Cada aparelho guarda o seu. |
 | 📤 **Exportar e importar configuração** | Guarda partes, guias e cifra num arquivo pequeno, sem o áudio, para não refazer tudo em outro computador. O app reconhece pelo som de qual música é o arquivo, mesmo com outro nome. Fica no lápis da música e em **Ajustes** |
 | ☁️ **Biblioteca de configurações** | Toda mudança nas partes, guias e cifras sobe sozinha para um repositório **privado** no GitHub. Os outros computadores abrem a biblioteca e adicionam com um toque. Se for de outra gravação, o app não deixa. Em **Ajustes, Biblioteca de configurações**. |
@@ -133,6 +134,7 @@ Dá para deixar um notebook com Xubuntu guardado, ligado na mesa de som, e usar 
 - Tire o carregador por um minuto e ponha de volta. Continua tudo certo?
 - Desligue e ligue o roteador. O endereço é o mesmo?
 - Em **Ajustes**, use **Reiniciar**. O programa volta sozinho?
+- Em **Ajustes, Programa**, use **Desligar o computador**. Ele desliga sem pedir senha? Para ligar de novo, só no botão dele.
 - Quando sair uma versão nova, faça a primeira atualização sem senha com o notebook ainda à mão.
 
 > [!CAUTION]
@@ -170,7 +172,7 @@ O programa e o instalador saem na pasta `lancamento`. No Linux, use `bash linux/
 As músicas ficam em `Documentos\Multitrack` ou no HD que você escolher. Ao abrir, o programa só pergunta ao GitHub se há versão nova. Nada seu sai do computador, a não ser que você ligue a biblioteca: aí partes, guias, cifras e slides vão para o seu repositório privado, nunca o áudio. A chave fica guardada só no computador. O controle pelo celular fica sempre ligado e só atende a rede local.
 
 > [!IMPORTANT]
-> Quem estiver no mesmo Wi-Fi pode comandar o programa, mudar os ajustes, apagar músicas e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
+> Quem estiver no mesmo Wi-Fi pode comandar o programa, mudar os ajustes, apagar músicas (até os áudios originais), desligar o notebook Linux e ver os nomes das pastas, dos áudios e dos zips do computador. Não pede senha: use em uma rede fechada, nunca no Wi-Fi aberto ao público.
 
 ## Créditos
 

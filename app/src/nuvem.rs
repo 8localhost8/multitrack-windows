@@ -71,6 +71,8 @@ pub struct Nuvem {
     ultima: Mutex<u64>,
     /// músicas já conferidas: quando o arquivo mudou
     vistas: Mutex<BTreeMap<String, SystemTime>>,
+    /// `nuvem_apaga.json`: arquivos de músicas apagadas de vez, esperando internet para sair do GitHub
+    fora: Mutex<()>,
 }
 
 fn agora() -> u64 {
@@ -199,6 +201,26 @@ fn envia(dir: &Path, c: &Config, caminho: &str, corpo: &[u8], diz: &str, sha: Op
     Err(SEM_REDE.into())
 }
 
+/// Tira um arquivo. As versões antigas continuam no histórico do GitHub.
+fn tira(dir: &Path, c: &Config, caminho: &str, diz: &str) -> R<()> {
+    let p = format!("/repos/{}/contents/{caminho}", c.repo);
+    for _ in 0..3 {
+        let (cod, v) = pede(dir, c, "GET", &p, None)?;
+        match cod {
+            404 => return Ok(()),
+            200 => {}
+            _ => return Err(recusou(cod, &v)),
+        }
+        let (cod, v) = pede(dir, c, "DELETE", &p, Some(&json!({"message": diz, "sha": v["sha"]})))?;
+        match cod {
+            200 | 404 => return Ok(()),
+            409 | 422 => std::thread::sleep(Duration::from_millis(400)),
+            _ => return Err(recusou(cod, &v)),
+        }
+    }
+    Err(SEM_REDE.into())
+}
+
 fn pasta(a: &App) -> R<PathBuf> {
     let p = a.arq("nuvem");
     std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
@@ -261,6 +283,45 @@ pub fn liga(a: &App, ligado: bool, repo: &str, nome: &str, token: Option<&str>) 
 fn le_foi(a: &App) -> BTreeMap<String, Foi> {
     serde_json::from_value(a.le("nuvem_foi.json")).unwrap_or_default()
 }
+fn le_fora(a: &App) -> Vec<String> {
+    serde_json::from_value(a.le("nuvem_apaga.json")).unwrap_or_default()
+}
+/// A música foi apagada de vez: o arquivo que este computador mandou também sai, agora ou quando houver internet.
+/// Os que os outros computadores mandaram são deles. Chamar depois de a música sair da biblioteca.
+pub fn esquece(a: &App, f: &crate::biblioteca::Ficha) -> R<()> {
+    let c = a.nuvem.cfg.lock().unwrap().clone();
+    if c.eu.is_empty() {
+        return Ok(());
+    }
+    let foi = le_foi(a);
+    let mut v = vec![arquivo_de(&config::tira(f), &c.eu)];
+    v.extend(foi.get(&f.id).map(|x| x.arq.clone()));
+    // a mesma gravação pode estar duas vezes no programa, dividindo o arquivo
+    let outras = a.bib.todas();
+    v.retain(|x| arq_certo(x) && !outras.iter().any(|o| foi.get(&o.id).is_some_and(|y| y.arq == *x) || arquivo_de(&config::tira(o), &c.eu) == *x));
+    let _f = a.nuvem.fora.lock().unwrap();
+    let mut t = le_fora(a);
+    t.extend(v);
+    t.sort();
+    t.dedup();
+    grava(&a.arq("nuvem_apaga.json"), &serde_json::to_vec(&t).map_err(|e| e.to_string())?)
+}
+fn leva_fora(a: &App, c: &Config) -> R<()> {
+    for arq in le_fora(a) {
+        {
+            let _r = a.nuvem.rede.lock().unwrap();
+            tira(&pasta(a)?, c, &format!("musicas/{arq}"), &format!("Apagada ({})", c.nome))?;
+        }
+        let mut foi = le_foi(a);
+        foi.retain(|_, x| x.arq != arq);
+        grava(&a.arq("nuvem_foi.json"), &serde_json::to_vec(&foi).map_err(|e| e.to_string())?)?;
+        let _f = a.nuvem.fora.lock().unwrap();
+        let t: Vec<String> = le_fora(a).into_iter().filter(|x| *x != arq).collect();
+        grava(&a.arq("nuvem_apaga.json"), &serde_json::to_vec(&t).map_err(|e| e.to_string())?)?;
+    }
+    Ok(())
+}
+
 /// Sobe o que mudou. Devolve quantas subiram.
 pub fn sobe(a: &App, assenta: Duration) -> R<usize> {
     let c = a.nuvem.cfg.lock().unwrap().clone();
@@ -268,6 +329,7 @@ pub fn sobe(a: &App, assenta: Duration) -> R<usize> {
         return Ok(0);
     }
     let _s = a.nuvem.subindo.lock().unwrap_or_else(|e| e.into_inner());
+    leva_fora(a, &c)?;
     let mut n = 0;
     let mut foi = le_foi(a);
     for (id, m) in a.bib.mudadas() {

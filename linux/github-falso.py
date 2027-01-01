@@ -32,6 +32,12 @@ class H(http.server.BaseHTTPRequestHandler):
             if s.command == 'GET':
                 return s.r(200, {'sha': sha(T[k])}) if k in T else s.r(404)
             v = json.loads(c)
+            if s.command == 'DELETE':
+                if v.get('sha') != (sha(T[k]) if k in T else None):
+                    return s.r(409)
+                del T[k]
+                print('DELETE', k, flush=True)
+                return s.r(200)
             if v.get('sha') != (sha(T[k]) if k in T else None):
                 return s.r(422)
             T[k] = base64.b64decode(v['content'])
@@ -44,7 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 return s.r(200, b)
         s.r(404)
 
-    do_GET = do_PUT = faz
+    do_GET = do_PUT = do_DELETE = faz
 
 
 s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)

@@ -194,7 +194,7 @@ fn semelhanca(a: &[u8], b: &[u8]) -> f32 {
 }
 
 /// De 0 a 1, quanto os nomes têm em comum.
-fn nomes(a: &str, b: &str) -> f32 {
+pub fn nomes(a: &str, b: &str) -> f32 {
     let (a, mut b) = (sem_lixo(a), sem_lixo(b));
     let total = a.len() + b.len();
     let mut iguais = 0;

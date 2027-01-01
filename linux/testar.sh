@@ -71,7 +71,7 @@ corpo() { jq -nc "$@"; }
 abre_programa() { # espera a porta por até 30 s; sem porta, devolve erro
   ( cd "$t" && exec env -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
     HOME="$casa" XDG_CONFIG_HOME="$casa/.config" XDG_DATA_HOME="$casa/.local/share" XDG_CACHE_HOME="$casa/.cache" \
-    GDK_BACKEND=x11 NO_AT_BRIDGE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+    PATH="$t/falsos:$PATH" GDK_BACKEND=x11 NO_AT_BRIDGE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 no_proxy=127.0.0.1 \
     MULTITRACK_PASTA="$pasta" MULTITRACK_MUDO=1 MULTITRACK_LACO=1 MULTITRACK_ATUALIZACAO="$t/atualizacao.txt" MULTITRACK_NUVEM="http://127.0.0.1:$(cat "$t/porta-gh")" "$prog" ) >>"$t/saida" 2>&1 &
   app=$!; porta=""
@@ -84,6 +84,13 @@ abre_programa() { # espera a porta por até 30 s; sem porta, devolve erro
   url="http://127.0.0.1:$porta"
   [ -n "$porta" ]
 }
+
+# quem desliga o computador também é de mentira: o teste só anota o que o programa pediu
+mkdir -p "$t/falsos"
+for c in systemctl loginctl shutdown; do
+  printf '#!/bin/sh\necho "%s $*" >>"%s/desligou"\n[ -e "%s/nao-desliga" ] && { echo "sem permissao" >&2; exit 1; }\nexit 0\n' "$c" "$t" "$t" >"$t/falsos/$c"
+done
+chmod +x "$t/falsos"/*
 
 # ---------- pastas de mentira, com nomes de um Linux em português
 mkdir -p "$casa"/{.config,.ssh,Documentos,Downloads} "$m"/{"Ação e Graça",.escondida,"Faixa 10","Faixa 2",Muitas,Pequena,Trancada,Onze,Oito} "$fora/segredo" "$pasta"
@@ -607,6 +614,46 @@ if sha256sum -c --quiet "$t/originais.txt" >/dev/null 2>&1; then bom "os origina
 pede abre "$(corpo --arg i "$pequena" '{id: $i}')"
 
 # ---------- reabrir
+parte "Apagar tudo"
+mkdir -p "$m/Some/Some Daqui/MultiTracks" "$m/Some/Vizinha"
+cp "$curto" "$m/Some/Some Daqui/MultiTracks/Baixo.wav"; cp "$curto" "$m/Some/Some Daqui/MultiTracks/Voz.wav"; echo x >"$m/Some/Some Daqui/capa.txt"
+cp "$curto" "$m/Some/Vizinha/Baixo.wav"
+python3 -I - "$m/Some/No Zip.zip" "$curto" <<'FIM'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for n in ("Baixo", "Voz"): z.write(sys.argv[2], f"No Zip/{n}.wav")
+FIM
+pede nuvem_liga '{"ligado":true,"nome":"Teste","repo":"a/b"}'
+marca_n; manda "" "$m/Some/Some Daqui" "$m/Some/No Zip.zip"; acaba
+pede inicio; some="$(q '.biblioteca[] | select(.nome == "Some Daqui") | .id')"; zipada="$(q '.biblioteca[] | select(.nome == "No Zip") | .id')"
+resta="$(q '.biblioteca | length - 2')"
+if [ -n "$some" ] && [ -n "$zipada" ]; then bom "as duas músicas do teste entraram"; else ruim "as duas músicas do teste entraram" "$(q '[.biblioteca[].nome]')"; fi
+pede cifra_salva "$(corpo --arg i "$some" '{id: $i, texto: "G D\nSome daqui", tom: "G", capo: 0, marcas: [], veloc: 1, versao: 0}')"; if deu; then bom "a cifra dela foi salva"; else ruim "a cifra dela foi salva" "$cod $resp"; fi; pede nuvem_lista
+pede abre "$(corpo --arg i "$some" '{id: $i}')"
+pede apaga_tudo_ve "$(corpo --arg i "$some" '{id: $i}')"; conta="$(q .conta)"
+vale "mostra a pasta inteira antes" --arg p "$m/Some/Some Daqui" '(.alvos | length) == 1 and .alvos[0].onde == $p and .alvos[0].pasta and .alvos[0].arquivos == 3 and .biblioteca'
+pede apaga_tudo "$(corpo --arg i "$some" --arg c "$conta" '{id: $i, conta: $c, palavra: "sim"}')"; nega "sem a palavra não apaga"
+pede apaga_tudo "$(corpo --arg i "$some" '{id: $i, conta: "outra", palavra: "DELETAR"}')"; nega "com a lista velha não apaga"
+if [ -f "$m/Some/Some Daqui/MultiTracks/Voz.wav" ]; then bom "recusado, o áudio continua lá"; else ruim "recusado, o áudio continua lá"; fi
+pede apaga_tudo "$(corpo --arg i "$some" --arg c "$conta" '{id: $i, conta: $c, palavra: "DELETAR"}')"; if deu; then bom "apaga com a música aberta e parada"; else ruim "apaga com a música aberta e parada" "$cod $resp"; fi
+if [ ! -e "$m/Some/Some Daqui" ] && [ ! -e "$pasta/musicas/$some" ] && [ ! -e "$pasta/prontas/$some" ]; then bom "não sobrou nada dela"; else ruim "não sobrou nada dela" "$(find "$m/Some" "$pasta/musicas" -maxdepth 2)"; fi
+if [ -f "$m/Some/Vizinha/Baixo.wav" ] && [ -f "$m/Some/No Zip.zip" ]; then bom "a pasta do lado não foi tocada"; else ruim "a pasta do lado não foi tocada"; fi
+pede nuvem_lista
+if grep -q "^PUT musicas/some-daqui" "$t/gh.txt" && grep -q "^DELETE musicas/some-daqui" "$t/gh.txt"; then bom "sai também da biblioteca do GitHub"; else ruim "sai também da biblioteca do GitHub" "$(cat "$t/gh.txt")"; fi
+pede apaga_tudo_ve "$(corpo --arg i "$zipada" '{id: $i}')"; conta="$(q .conta)"
+vale "num zip, mostra só o zip" --arg p "$m/Some/No Zip.zip" '(.alvos | length) == 1 and .alvos[0].onde == $p and .alvos[0].pasta == false'
+pede apaga_tudo "$(corpo --arg i "$zipada" --arg c "$conta" '{id: $i, conta: $c, palavra: "DELETAR"}')"
+if [ ! -e "$m/Some/No Zip.zip" ] && [ -f "$m/Some/Vizinha/Baixo.wav" ]; then bom "apaga o zip e mais nada"; else ruim "apaga o zip e mais nada" "$cod $resp"; fi
+pede inicio; vale "as outras músicas continuam" --argjson n "$resta" '.biblioteca | length == $n'
+pede nuvem_liga '{"ligado":false,"nome":"Teste","repo":"a/b"}'
+
+parte "Desligar o computador"
+touch "$t/nao-desliga"; rm -f "$t/desligou"
+pede desliga; nega "se o Linux não deixa, a tela fica sabendo"
+if [ "$(wc -l <"$t/desligou")" = 3 ]; then bom "tentou os três jeitos"; else ruim "tentou os três jeitos" "$(cat "$t/desligou")"; fi
+rm -f "$t/nao-desliga" "$t/desligou"
+pede desliga; if deu && [ "$(cat "$t/desligou")" = "systemctl --no-ask-password poweroff" ]; then bom "manda o Linux desligar"; else ruim "manda o Linux desligar" "$cod $resp $(cat "$t/desligou" 2>&1)"; fi
+
 parte "Fechar e abrir de novo"
 fecha
 f="$pasta/musicas/$pequena/musica.json"

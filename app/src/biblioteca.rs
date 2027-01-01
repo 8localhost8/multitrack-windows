@@ -850,6 +850,20 @@ impl Biblioteca {
         }
         Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into())
     }
+    /// Tira a música da biblioteca sem volta: não passa por "Desfazer" nem pela Lixeira.
+    pub fn apaga_de_vez(&self, id: &str) -> R<()> {
+        // com este nome, se algo ficar preso agora, a próxima abertura do programa termina
+        let (p, fora) = (self.pasta(id)?, self.musicas()?.join(format!("{PROVISORIA}-apagar-{id}")));
+        let _ = std::fs::remove_dir_all(&fora);
+        for _ in 0..50 {
+            if std::fs::rename(&p, &fora).is_ok() {
+                let _ = std::fs::remove_dir_all(&fora);
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err("A música ainda está em uso. Feche e abra o programa e tente de novo.".into())
+    }
     pub fn volta(&self, id: &str) -> R<Ficha> {
         let (p, de) = (self.pasta(id)?, self.casa.agora()?.join("apagadas").join(id));
         if !de.join("musica.json").is_file() {

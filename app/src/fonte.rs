@@ -1,5 +1,5 @@
 //! De onde vem o som de cada faixa: direto do WAV da pessoa, ou de um áudio pronto que o programa fez.
-//! O arquivo original nunca é copiado para a biblioteca, nem alterado, nem apagado.
+//! O arquivo original nunca é copiado para a biblioteca, nem alterado. Só `sumico` apaga, quando a pessoa manda apagar tudo.
 
 use crate::biblioteca::R;
 use crate::motor::SR;

@@ -19,6 +19,7 @@ mod pasta;
 mod projeto;
 mod rede;
 mod sistema;
+mod sumico;
 #[cfg(windows)]
 mod troca;
 mod som;
@@ -985,22 +986,30 @@ fn olha_hd(a: &App) {
 /// Tira a música do programa e de todos os repertórios.
 fn apaga(a: &App, id: &str) -> R<()> {
     let _um = a.vez()?;
-    {
-        let mut g = a.aberta.lock().unwrap();
-        if g.as_ref().is_some_and(|x| x.0.id == id) {
-            let play = a.play.lock().unwrap();
-            if a.tocou_desde(&play, Instant::now()) {
-                return Err("Pare a música antes de apagar".into());
-            }
-            solta(a, &mut g)?;
-        }
-    }
+    solta_para_apagar(a, id)?;
     a.bib.apaga(id)?;
     {
         let _f = a.faz_ja();
         let _ = std::fs::remove_dir_all(a.bib.prontas(id));
     }
     let _r = a.reps.lock().unwrap();
+    let (rep, mudou, onde) = sem_ela(a, id);
+    grava(&a.arq("apagada.json"), json!({"id": id, "listas": onde}).to_string().as_bytes())?;
+    if mudou { a.grava_repertorios(rep).map(|_| ()) } else { Ok(()) }
+}
+fn solta_para_apagar(a: &App, id: &str) -> R<()> {
+    let mut g = a.aberta.lock().unwrap();
+    if g.as_ref().is_some_and(|x| x.0.id == id) {
+        let play = a.play.lock().unwrap();
+        if a.tocou_desde(&play, Instant::now()) {
+            return Err("Pare a música antes de apagar".into());
+        }
+        solta(a, &mut g)?;
+    }
+    Ok(())
+}
+/// Os repertórios sem a música, se mudaram, e em que lugar de cada um ela estava.
+fn sem_ela(a: &App, id: &str) -> (Value, bool, Vec<Value>) {
     let mut rep = a.le("repertorios.json");
     let (mut mudou, mut onde) = (false, vec![]);
     for l in rep["listas"].as_array_mut().into_iter().flatten() {
@@ -1012,8 +1021,32 @@ fn apaga(a: &App, id: &str) -> R<()> {
             mudou |= ids.len() != n;
         }
     }
-    grava(&a.arq("apagada.json"), json!({"id": id, "listas": onde}).to_string().as_bytes())?;
-    if mudou { a.grava_repertorios(rep).map(|_| ()) } else { Ok(()) }
+    (rep, mudou, onde)
+}
+
+/// Apaga tudo da música, sem volta: os áudios originais, as cópias, a configuração e o que foi para a biblioteca.
+fn apaga_tudo(a: &App, id: &str, palavra: &str, conta: &str) -> R<Value> {
+    if palavra.trim() != sumico::PALAVRA {
+        return Err(format!("Para apagar tudo, escreva {}", sumico::PALAVRA));
+    }
+    let _um = a.vez()?;
+    let f = a.bib.ficha(id)?;
+    solta_para_apagar(a, id)?;
+    // ninguém prepara áudio dela enquanto some
+    let _f = a.faz_ja();
+    *a.progresso.lock().unwrap() = "Apagando tudo da música".into();
+    let bytes = sumico::originais(a, &f, conta)?;
+    a.bib.apaga_de_vez(id)?;
+    let _ = std::fs::remove_dir_all(a.bib.prontas(id));
+    sumico::apagadas(a, &f);
+    let guardou = nuvem::esquece(a, &f);
+    let _r = a.reps.lock().unwrap();
+    let (rep, mudou, _) = sem_ela(a, id);
+    if mudou {
+        a.grava_repertorios(rep)?;
+    }
+    guardou?;
+    Ok(json!({"bytes": bytes}))
 }
 
 /// Traz de volta a última música apagada, no lugar em que estava em cada repertório.
@@ -1794,7 +1827,7 @@ const SO_AQUI: [&str; 2] = ["fecha", "config_grava"];
 const DEFEITO: &str = "Algo deu errado no computador. Tente de novo.";
 const TOCANDO: &str = "Pare a música antes de fazer isso";
 /// Pesados demais para dividir o processador com o som.
-const PARADO: [&str; 12] = ["religa", "antigas_procura", "antigas_troca", "lugar_muda", "apaga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
+const PARADO: [&str; 14] = ["religa", "antigas_procura", "antigas_troca", "lugar_muda", "apaga", "apaga_tudo", "desliga", "soma", "pacote", "fala", "completa", "cifras_pasta", "saida_som", "som_teste"];
 /// Demoram: o resultado fica em `estado.feito` para quem perdeu a conexão no meio.
 const DEMORAM: [&str; 14] = ["copia", "religa", "antigas_procura", "antigas_troca", "lugar_muda", "soma", "pacote", "completa", "fala", "tom", "tom_cifra", "veloc", "faixa", "cifras_pasta"];
 
@@ -1839,7 +1872,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     }
     let id_pedido = v["id"].as_str().unwrap_or("").to_string();
     // comandos que as outras telas precisam ver
-    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
+    let mostra = matches!(cmd, "salva_repertorios" | "salva_ajustes" | "completa" | "poe_capa" | "cria" | "soma" | "apaga" | "apaga_tudo" | "tira_faixa" | "abre" | "muda" | "faixa" | "tom" | "tom_cifra" | "veloc" | "voz" | "pacote" | "renomeia" | "salva_volumes" | "solos" | "click" | "saida_som" | "apaga_desfaz" | "cifras_pasta" | "cifras_responde" | "cifras_usa" | "cifra_desfaz" | "atualiza" | "procura_atualizacao" | "inicia_junto" | "config_usa" | "config_desfaz" | "nuvem_usa" | "religa" | "antigas_troca") || (cmd == "importa" && local);
     // tudo aqui dentro, até o que sai antes da hora: a tela espera o resultado em `estado.feito`
     let faz_isso = || -> R<Value> {
         if PARADO.contains(&cmd) && a.painel.tocando.load(Relaxed) {
@@ -2037,6 +2070,18 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         "apaga" => {
             a.livre(eu)?;
             apaga(a, &le::<String>(&v, "id")?).map(|_| Value::Null)
+        }
+        "apaga_tudo_ve" => sumico::ve(a, &id_pedido),
+        "apaga_tudo" => {
+            a.livre(eu)?;
+            apaga_tudo(a, &id_pedido, &le::<String>(&v, "palavra")?, &le::<String>(&v, "conta")?)
+        }
+        "desliga" => {
+            a.livre(eu)?;
+            if a.importando.load(Relaxed) || a.instalando.load(Relaxed) {
+                return Err("Espere terminar o que já está em andamento".into());
+            }
+            sistema::desliga().map(|_| Value::Null)
         }
         "apaga_desfaz" => desapaga(a, &id_pedido),
         "abre_ve" => abre_ve(a, &id_pedido),
@@ -2312,7 +2357,7 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
     if DEMORAM.contains(&cmd) {
         anota_feito(a, cmd, &id_pedido, &r);
     }
-    if matches!(cmd, "renomeia" | "apaga" | "apaga_desfaz") && r.is_ok() {
+    if matches!(cmd, "renomeia" | "apaga" | "apaga_tudo" | "apaga_desfaz") && r.is_ok() {
         refaz_pedidos(a);
     }
     if mostra && r.is_ok() {
@@ -2814,7 +2859,7 @@ mod teste {
     fn rede_faz_quase_tudo() {
         let (_c, a, _m) = app("permitido");
         assert_eq!(web(&a, "fecha", json!({})).unwrap_err(), "Isso só dá para fazer no computador");
-        for c in ["holy", "apaga", "completa", "poe_capa", "soma", "pacote", "saida_som", "atualiza", "inicia_junto", "cifras_pasta", "cifras_usa", "cifras_responde", "cifra_desfaz", "apaga_desfaz"] {
+        for c in ["holy", "apaga", "completa", "poe_capa", "soma", "pacote", "saida_som", "atualiza", "inicia_junto", "cifras_pasta", "cifras_usa", "cifras_responde", "cifra_desfaz", "apaga_desfaz", "apaga_tudo", "desliga"] {
             let e = web(&a, c, json!({})).unwrap_err();
             assert!(!e.contains("desconhecido") && !e.contains("no computador\""), "{c}: {e}");
         }
@@ -3069,6 +3114,65 @@ mod teste {
         assert!(a.arq("apagadas").join(format!("{} (1)", ids[0])).exists() && a.arq("apagadas").join(&ids[0]).exists());
         std::fs::remove_file(a.arq("apagadas").join(format!("{} (1)", ids[0])).join("sem_lixeira")).unwrap();
         std::fs::remove_dir_all(a.arq("apagadas")).unwrap();
+    }
+    #[test]
+    fn apaga_tudo_ate_o_original() {
+        let (c, a, _m) = app("tudo");
+        let b = c.0.join("lugar/Multitracks");
+        let faz = |pasta: &str, nomes: &[&str]| {
+            let p = b.join(pasta);
+            std::fs::create_dir_all(&p).unwrap();
+            nomes.iter().for_each(|n| som(&p.join(n)));
+            p
+        };
+        let importa = |p: &Path| pc(&a, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let ve = |id: &str| web(&a, "apaga_tudo_ve", json!({"id": id})).unwrap();
+        let vai = |id: &str, palavra: &str, conta: &Value| web(&a, "apaga_tudo", json!({"id": id, "palavra": palavra, "conta": conta}));
+        let p = faz("Emaús - Morada/MultiTracks", &["Baixo.wav", "Voz.wav"]);
+        std::fs::write(b.join("Emaús - Morada/capa.jpg"), b"x").unwrap();
+        let vizinha = faz("Moisés", &["Baixo.wav"]);
+        let (id, fica) = (importa(&p), importa(&vizinha));
+        // uma cópia dela, apagada do jeito comum, e a mesma gravação duas vezes no programa
+        let copia = importa(&p);
+        assert_ne!(copia, id);
+        pc(&a, "salva_repertorios", json!({"v": {"atual": 0, "listas": [{"nome": "A", "ids": [id, fica]}]}})).unwrap();
+        // com outra música usando os mesmos áudios, eles ficam
+        let v = ve(&id);
+        assert!(v["alvos"].as_array().unwrap().is_empty() && v["outras"].as_array().unwrap().len() == 1, "{v}");
+        web(&a, "apaga", json!({"id": copia})).unwrap();
+        let v = ve(&id);
+        let x = &v["alvos"][0];
+        assert!(v["alvos"].as_array().unwrap().len() == 1 && x["pasta"] == true && x["arquivos"] == 3 && x["extras"] == 1 && x["onde"].as_str().unwrap().ends_with("Morada"), "{v}");
+        // sem a palavra certa, nada
+        for t in ["", "deletar", "APAGAR"] {
+            assert!(vai(&id, t, &v["conta"]).unwrap_err().contains("DELETAR"));
+        }
+        // entrou um arquivo na pasta depois de a lista aparecer: mostra de novo antes
+        std::fs::write(p.join("novo.txt"), b"x").unwrap();
+        assert!(vai(&id, "DELETAR", &v["conta"]).unwrap_err().contains("Nada foi apagado"));
+        assert!(p.join("Voz.wav").is_file() && a.bib.ficha(&id).is_ok());
+        vai(&id, "DELETAR", &ve(&id)["conta"]).unwrap();
+        assert!(!b.join("Emaús - Morada").exists() && b.is_dir() && vizinha.join("Baixo.wav").is_file());
+        assert!(!a.bib.pasta(&id).unwrap().exists() && !a.bib.prontas(&id).exists());
+        assert_eq!(std::fs::read_dir(a.arq("apagadas")).unwrap().count(), 0, "sobrou a cópia do Desfazer");
+        assert_eq!((a.repertorios()["listas"][0]["ids"].clone(), a.bib.todas().len()), (json!([fica]), 1));
+        assert!(std::fs::read_dir(a.arq("musicas")).unwrap().count() == 1);
+        // a pasta dela guarda outra música, que nem está no programa: só saem os áudios dela, mesmo os somente leitura
+        let solta = faz("Variadas", &["Santo.wav", "Coro.wav"]);
+        let (s, outra) = (importa(&solta), faz("Variadas/Aline", &["Baixo.wav"]));
+        let mut q = solta.join("Santo.wav").metadata().unwrap().permissions();
+        q.set_readonly(true);
+        std::fs::set_permissions(solta.join("Santo.wav"), q).unwrap();
+        let v = ve(&s);
+        assert!(v["alvos"].as_array().unwrap().len() == 2 && v["alvos"][0]["pasta"] == false, "{v}");
+        vai(&s, "DELETAR", &v["conta"]).unwrap();
+        assert!(!solta.join("Santo.wav").exists() && !solta.join("Coro.wav").exists() && outra.join("Baixo.wav").is_file());
+        // HD desligado: a lista avisa, e o resto sai
+        std::fs::rename(&vizinha, b.join("longe")).unwrap();
+        let v = ve(&fica);
+        assert!(v["alvos"].as_array().unwrap().is_empty() && v["faltam"].as_array().unwrap().len() == 1, "{v}");
+        vai(&fica, "DELETAR", &v["conta"]).unwrap();
+        assert!(b.join("longe/Baixo.wav").is_file() && a.bib.todas().is_empty());
     }
     #[test]
     fn apaga_e_desfaz() {
@@ -3529,7 +3633,15 @@ mod teste {
                     (200, json!({"private": !pu.load(Relaxed)}).to_string().into())
                 } else if let Some(c) = cam.strip_prefix("/repos/a/b/contents/") {
                     let ha = t.get(c).map(|b| sha(b));
-                    if met == "GET" {
+                    if met == "DELETE" {
+                        let v: Value = serde_json::from_slice(&corpo).unwrap();
+                        if ha.is_some() && ha.as_deref() == v["sha"].as_str() {
+                            t.remove(c);
+                            (200, b"{}".to_vec())
+                        } else {
+                            (409, b"{}".to_vec())
+                        }
+                    } else if met == "GET" {
                         ha.map_or((404, b"{}".to_vec()), |h| (200, json!({"sha": h}).to_string().into()))
                     } else {
                         let v: Value = serde_json::from_slice(&corpo).unwrap();
@@ -3558,7 +3670,7 @@ mod teste {
     #[test]
     fn biblioteca_sobe_sozinha_e_so_aceita_a_mesma_gravacao() {
         let (onde, tem, publico) = github();
-        std::env::set_var("MULTITRACK_NUVEM", onde);
+        std::env::set_var("MULTITRACK_NUVEM", &onde);
         // a mesma gravação nos dois computadores, com nomes diferentes, e outra só na igreja
         let faz = |lugar: &str, nome: &str, hz: i32, seg: usize| {
             let (c, a, m) = app(lugar);
@@ -3627,6 +3739,23 @@ mod teste {
         marca(&casa, &da_casa, "Solo");
         assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 1);
         assert_eq!(tem.lock().unwrap().iter().filter(|x| x.0.starts_with("musicas/")).count(), 2);
+        // apagou tudo em casa: sai só o arquivo de casa, e só quando houver internet
+        let conta = web(&casa, "apaga_tudo_ve", json!({"id": da_casa})).unwrap()["conta"].clone();
+        std::env::set_var("MULTITRACK_NUVEM", "http://127.0.0.1:1");
+        web(&casa, "apaga_tudo", json!({"id": da_casa, "palavra": "DELETAR", "conta": conta})).unwrap();
+        assert!(nuvem::sobe(&casa, ja).is_err());
+        std::env::set_var("MULTITRACK_NUVEM", &onde);
+        assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 0);
+        let t: Vec<String> = tem.lock().unwrap().iter().filter(|x| x.0.starts_with("musicas/")).map(|x| String::from_utf8_lossy(x.1).to_string()).collect();
+        assert!(t.len() == 1 && t[0].contains("Final"), "{t:?}");
+        assert_eq!((casa.le("nuvem_apaga.json"), casa.le("nuvem_foi.json")), (json!([]), json!({})));
+        marca(&casa, &{
+            let p = _c.0.join("lugar/Emaús");
+            std::fs::create_dir_all(&p).unwrap();
+            som(&p.join("Baixo.wav"));
+            pc(&casa, "importa", json!({"caminhos": [p]})).unwrap()[0]["id"].as_str().unwrap().to_string()
+        }, "Volta");
+        assert_eq!(nuvem::sobe(&casa, ja).unwrap(), 1);
         // sem internet: mostra o que já tinha
         std::env::set_var("MULTITRACK_NUVEM", "http://127.0.0.1:1");
         marca(&igreja, &da_igreja, "Intro");

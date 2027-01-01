@@ -331,6 +331,29 @@ pub fn primeira_vez(a: &App) {
     }
 }
 
+/// Desliga o computador. Só no Linux, que fica escondido e é operado só pelo painel.
+/// Quem está com a sessão aberta no próprio computador não precisa de senha.
+#[cfg(target_os = "linux")]
+pub fn desliga() -> R<()> {
+    if cfg!(test) {
+        return Err("nos testes o computador não desliga".into());
+    }
+    let mut diz = String::new();
+    for c in [["systemctl", "--no-ask-password", "poweroff"], ["loginctl", "--no-ask-password", "poweroff"], ["shutdown", "-h", "now"]] {
+        match std::process::Command::new("timeout").arg("10").args(c).stdin(std::process::Stdio::null()).output() {
+            Ok(o) if o.status.success() => return Ok(()),
+            Ok(o) if diz.is_empty() => diz = String::from_utf8_lossy(&o.stderr).trim().chars().take(200).collect(),
+            Err(e) if diz.is_empty() => diz = e.to_string(),
+            _ => {}
+        }
+    }
+    Err(format!("O Linux não deixou desligar por aqui. {diz}"))
+}
+#[cfg(not(target_os = "linux"))]
+pub fn desliga() -> R<()> {
+    Err("Desligar por aqui só funciona no Linux".into())
+}
+
 #[cfg(test)]
 mod teste {
     use super::*;
