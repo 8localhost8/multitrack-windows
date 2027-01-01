@@ -24,6 +24,7 @@ mod sumico;
 #[cfg(windows)]
 mod troca;
 mod som;
+mod tap;
 mod tom;
 mod vozes;
 
@@ -419,6 +420,9 @@ struct Mudanca {
     /// sem valor = fica como está
     #[serde(default, rename = "guiaApp")]
     guia_app: Option<bool>,
+    /// de quantos em quantos tempos o click do app bate; sem valor = fica como está
+    #[serde(default, rename = "clickPasso")]
+    click_passo: Option<f64>,
 }
 #[derive(serde::Deserialize)]
 struct CorteDe {
@@ -442,6 +446,9 @@ fn muda(a: &App, m: Mudanca, salvar: bool) -> R<Value> {
     (n.bpm, n.tempos, n.den, n.inicio, n.partes, n.ordem) = (m.bpm, m.tempos.clamp(1, 12), if m.den == 8 { 8 } else { 4 }, m.inicio, m.partes, m.ordem);
     (n.guias, n.letra) = (m.guias, m.letra);
     n.guia_app = m.guia_app.unwrap_or(n.guia_app);
+    // o compasso mudou e o click escolhido não cabe mais: bate em todos os tempos
+    let passo = m.click_passo.unwrap_or(n.click_passo);
+    n.poe_click(if passo > 0.0 { motor::passo_certo(passo, n.tempos) } else { 0.0 });
     n.guias.sort_by_key(|g| g.ini);
     n.letra.marcas.sort_by_key(|g| g.ini);
     n.partes.sort_by_key(|p| p.ini);
@@ -2455,8 +2462,21 @@ fn executa(a: &Arc<App>, cmd: &str, v: Value, eu: &str) -> R<Value> {
         // descobre o andamento da música aberta; com `bpm`, só encaixa os tempos nele
         "acha_andamento" => {
             let (f, faixas) = a.aberta.lock().unwrap().clone().ok_or("Nenhuma música aberta")?;
-            let c = acha_tempo(&faixas, &f, v["bpm"].as_f64()).ok_or("Não consegui achar o andamento. Use \"Bater o tempo\".")?;
+            let c = acha_tempo(&faixas, &f, v["bpm"].as_f64()).ok_or("Não consegui achar o andamento sozinho. Bata o tempo junto com a música")?;
             Ok(json!({"bpm": c.bpm, "inicio": c.inicio}))
+        }
+        // a pessoa bateu junto com a música: `t` diz em que ponto dela caiu cada batida
+        "tap" => {
+            let (f, faixas) = a.aberta.lock().unwrap().clone().filter(|x| v["id"] == x.0.id.as_str()).ok_or(TROCOU)?;
+            let t: Vec<f64> = le(&v, "t")?;
+            if t.len() > 2000 || t.iter().any(|q| !q.is_finite() || q.abs() > 1e10) {
+                return Err("Não entendi as batidas".into());
+            }
+            // as partes marcadas agora ajudam, mesmo antes de salvar
+            let previa = a.previa.lock().unwrap().clone().filter(|p| p.id == f.id);
+            let p = if f.partes.is_empty() { previa.map_or(vec![], |p| p.partes) } else { f.partes.clone() };
+            let r = tap::cruza(&t, &biblioteca::ataques_da_musica(&faixas, &f), &f, &p.iter().map(|p| p.ini).collect::<Vec<_>>())?;
+            Ok(json!({"bpm": r.bpm, "tempos": r.tempos, "den": 4, "inicio": r.inicio, "certeza": r.certeza}))
         }
         "salva_volumes" => {
             let vols: Vec<(f32, bool, f32, f32)> = le(&v, "vols")?;

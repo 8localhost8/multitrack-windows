@@ -39,12 +39,19 @@
   </div>
 </section>
 <div class="editor" id="editor">
-  <div class="linha"><div class="abas"><button id="abaMarca">1. Partes</button><button id="abaGuia">2. Guias</button><button id="abaOrdem">3. Ordem</button><button id="abaLetra">4. Letra</button><button id="abaFaixas">5. Faixas</button></div>
+  <div class="linha"><div class="abas"><button id="abaMarca">1. Partes</button><button id="abaGuia">2. Guias</button><button id="abaOrdem">3. Ordem</button><button id="abaLetra">4. Letra</button><button id="abaFaixas">5. Faixas</button><button id="abaTempo">6. Tempo</button></div>
     <button id="desfaz" disabled>Desfazer</button><div id="passo" class="passo"><button id="compAnt" aria-label="Compasso anterior">◀</button><b id="compN">Compasso 1</b><button id="compProx" aria-label="Próximo compasso">▶</button></div></div>
   <div id="edMarca" class="linha"><p>Escolha o compasso e aperte o nome da parte. Para mudar uma que já existe, clique no nome dela na onda: Delete apaga, arrastar move.</p><div id="nomes"></div><button id="ouve">Achar pela guia</button><button id="apaga">Apagar parte</button></div>
   <div id="edGuia" class="linha" hidden><div class="linha"><button id="guiaApp" aria-pressed="false">Usar a guia do app</button><small>Para multitrack com guia em outra língua: a voz do app fala todas as partes, num volume só dela.</small></div><p id="guiaDica"></p><div class="abas" id="gruposGuia"></div><button id="ouvir" class="ciano">Ouvir</button><button id="tiraGuia">Apagar guia</button><div id="botoesGuia" class="linha"></div></div>
   <div id="edOrdem" class="linha" hidden><b id="edsel">Toque em uma parte</b><button data-ed="esq">← Mover</button><button data-ed="dir">Mover →</button><button data-ed="dup">Duplicar</button><button data-ed="tira">Tirar</button></div>
   <div id="edLetra" class="linha" hidden><div id="letraTopo" class="linha"></div><div id="slides"></div></div>
+  <div id="edTempo" class="linha" hidden>
+    <button id="tap"><b>Tocar e bater</b><small>Bata no tempo que você quer, junto com a música</small></button>
+    <div id="tempoLado"><p id="tempoDiz" role="status"></p>
+      <div class="linha"><input id="tempoBpm" type="number" min="20" max="400" step="any" aria-label="BPM"><small>BPM</small><button id="tempoMetade">Metade</button><button id="tempoDobro">Dobro</button><button id="tempoAcha">Achar sozinho</button><button id="tempoClick" aria-pressed="false">Click</button></div>
+      <div class="linha"><small>Compasso</small><div id="tempoComp" class="linha"></div></div>
+      <div class="linha"><small>Tempo 1 fora do lugar?</small><button data-anda="-1">← 1 tempo</button><button data-anda="1">1 tempo →</button><button data-anda="-480">← 10 ms</button><button data-anda="480">10 ms →</button><button id="tempoEncaixa">Encaixar na bateria</button></div>
+    </div></div>
   <div id="edFaixas" hidden><p id="fxInfo"></p><div class="linha"><button data-fx="antes">←</button><button data-fx="depois">→</button><button data-fx="linha">Começar na linha</button><button data-fx="cortaIni">Cortar antes da linha</button><button data-fx="cortaFim">Cortar depois da linha</button><button data-fx="volta">Voltar ao original</button><span class="fxFim"><small>Encaixar em</small><button data-grade="compasso">Compasso</button><button data-grade="tempo">Tempo</button><button data-grade="livre">Livre</button><button id="fxMenos" aria-label="Afastar">−</button><button id="fxMais" aria-label="Aproximar as faixas">+</button></span></div><div id="fxArea"><div id="fxDentro"></div></div></div>
 </div>
 

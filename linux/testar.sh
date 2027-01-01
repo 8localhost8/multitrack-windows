@@ -377,6 +377,18 @@ pede muda "$(corpo --arg i "$id" --argjson b "$bpm" --argjson t "$tempos" --argj
   '{salvar: true, m: {id: $i, bpm: $b, tempos: $t, den: $d, inicio: $ini, partes: $p, guias: [], ordem: [], guiaApp: true}}')"
 vale "liga a guia do app na música" '.guiaApp == true'
 muda "$id" "$bpm" "$partes"; vale "editar outra coisa não desliga a guia do app" '.guiaApp == true'
+# Tap tempo: doze batidas com a mão torta (até 24 ms) e um pouco atrasada, do quarto compasso em diante
+bate() { pede tap "$(corpo --arg i "$id" --argjson b "$(jq -n "$bpm * $1")" --argjson c "$(jq -n "$ini + 48000 * 60 / $bpm * $tempos * 4")" \
+  '{id: $i, t: [range(12) | . * 48000 * 60 / $b + $c + 700 + ((. * 7919 % 13) - 6) * 190]}')"; }
+bate 1; vale "o Tap acha o andamento da música" --argjson b "$bpm" '(.bpm - $b | fabs) < 0.1 and .certeza != "batidas"'
+bate 0.5; vale "o Tap aceita a metade, se a pessoa bater assim" --argjson b "$bpm" '(.bpm * 2 - $b | fabs) < 0.1'
+pede tap "$(corpo --arg i "$id" '{id: $i, t: [1, 24000]}')"; nega "duas batidas não bastam"
+pede muda "$(corpo --arg i "$id" --argjson b "$bpm" --argjson ini "$ini" --argjson p "$partes" \
+  '{salvar: true, m: {id: $i, bpm: $b, tempos: 3, den: 4, inicio: $ini, partes: $p, guias: [], ordem: [], clickPasso: 2}}')"
+vale "troca o compasso, e o click que não cabe volta ao normal" '.tempos == 3 and .clickPasso == 1'
+pede muda "$(corpo --arg i "$id" --argjson b "$bpm" --argjson t "$tempos" --argjson d "$den" --argjson ini "$ini" --argjson p "$partes" \
+  '{salvar: true, m: {id: $i, bpm: $b, tempos: $t, den: $d, inicio: $ini, partes: $p, guias: [], ordem: [], clickPasso: 0}}')"
+vale "volta ao compasso de antes, com as partes no lugar" --argjson t "$tempos" --argjson p "$partes" '.tempos == $t and .partes == $p and (.clickPasso // 0) == 0'
 
 encaixa; vale "com partes, encaixa pelas partes" '.como == "partes"'
 vale "marcas em ordem e dentro da música" --argjson d "$dur" '(.marcas | length > 0) and ([.marcas[].ini] | . == sort) and all(.marcas[]; .ini >= 0 and .ini < $d)'

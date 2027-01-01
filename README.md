@@ -23,6 +23,7 @@ Tocador de multitracks para igrejas e bandas. Arraste a pasta da música, confir
 | ✂️ **Mover e cortar faixas** | Escolhe quando cada faixa entra e termina, sem apagar o áudio |
 | 🎼 **Tom e velocidade** | Muda um sem mexer no outro |
 | 🥁 **Click** | Usa o da música ou faz o próprio, separado da banda nos fones. Toque no BPM para o click bater no dobro, na metade, 1 a cada 3 ou 1 a cada 4 tempos, sem mudar a música |
+| 👆 **Tap tempo e compasso** | No lápis da música, aba **6. Tempo**, a música toca e você bate no tempo que quer. O app cruza as batidas com o som e encaixa o andamento. Ali também dá para trocar o compasso, como 12/8 para 4/4, sem mexer nas partes |
 | 📋 **Repertórios** | Uma lista para cada culto, com capa do álbum |
 | 🔀 **Troca com fade** | Dois cliques em outra música: a atual some e a nova começa |
 | 📱 **Controle pelo celular** | Pelo navegador, na mesma rede: aponte a câmera para o QR e pronto |

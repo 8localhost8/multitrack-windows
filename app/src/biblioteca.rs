@@ -1447,10 +1447,10 @@ pub fn so_resto(p: &Path) -> bool {
     std::fs::read_dir(p).is_ok_and(|d| d.flatten().all(|x| x.path().extension().is_some_and(|e| e == "pcm")))
 }
 
-/// Descobre o andamento pelos ataques da bateria (ou de tudo, se não houver bateria).
-/// Com `fixo`, mantém o BPM informado e só encontra onde os tempos caem.
-pub fn acha_tempo(faixas: &[Faixa], f: &Ficha, fixo: Option<f64>) -> Option<Click> {
-    const H: usize = 240; // 5 ms
+/// Janela em que os ataques são procurados: 5 ms.
+const H: usize = 240;
+/// Os ataques da bateria (ou de tudo, se não houver bateria), com a força de cada um, em janelas de `H`.
+fn batidas(faixas: &[Faixa], f: &Ficha) -> Option<Vec<f32>> {
     let toca = |i: usize| !e_guia(&f.faixas[i].nome);
     let ritmo = |i: usize| {
         let n = f.faixas[i].nome.to_lowercase();
@@ -1490,6 +1490,17 @@ pub fn acha_tempo(faixas: &[Faixa], f: &Ficha, fixo: Option<f64>) -> Option<Clic
             }
         }
     }
+    Some(o)
+}
+/// Os mesmos ataques em amostras, para o Tap tempo.
+pub fn ataques_da_musica(faixas: &[Faixa], f: &Ficha) -> Vec<(f64, f64)> {
+    batidas(faixas, f).unwrap_or_default().iter().enumerate().filter(|x| *x.1 > 0.0).map(|(k, v)| ((k * H) as f64, *v as f64)).collect()
+}
+
+/// Descobre o andamento pelos ataques da bateria. Com `fixo`, mantém o BPM informado e só encontra onde os tempos caem.
+pub fn acha_tempo(faixas: &[Faixa], f: &Ficha, fixo: Option<f64>) -> Option<Click> {
+    let o = batidas(faixas, f)?;
+    let n = o.len();
     let pts: Vec<(f64, f64)> = o.iter().enumerate().filter(|x| *x.1 > 0.0).map(|(k, v)| (k as f64, *v as f64)).collect();
     let soma: f64 = pts.iter().map(|p| p.1).sum();
     if pts.len() < 32 {
