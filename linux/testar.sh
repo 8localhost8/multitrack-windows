@@ -226,10 +226,10 @@ procura() { echo "$1 $(printf 0%.0s {1..64})" >"$t/atualizacao.txt"; pede procur
 pede estado; vale "sem internet, silêncio" '.atualizacao == null'
 procura "$agora"; vale "a mesma versão não avisa" '.nova == null'
 procura 0.9.0; vale "versão menor não avisa" '.nova == null'
-procura 1.10.0; vale "avisa a versão maior" --arg v "$agora" '.versao == $v and .nova == "1.10.0"'
-pede estado; vale "o aviso aparece" '.atualizacao.versao == "1.10.0" and .atualizacao.fase == "disponivel"'
+procura 99.10.0; vale "avisa a versão maior" --arg v "$agora" '.versao == $v and .nova == "99.10.0"'
+pede estado; vale "o aviso aparece" '.atualizacao.versao == "99.10.0" and .atualizacao.fase == "disponivel"'
 eu=outro; pede atualiza '{"sim":false}'; eu=celular; pede estado; vale "\"Não\" numa tela esconde em todas" '.atualizacao == null'
-procura 1.10.0; pede estado; vale "procurar de novo volta a avisar" '.atualizacao.fase == "disponivel"'
+procura 99.10.0; pede estado; vale "procurar de novo volta a avisar" '.atualizacao.fase == "disponivel"'
 if [ ! -e /usr/lib/multitrack/atualiza ]; then # sem o ajudante instalado, o pedido tem de falhar sem derrubar nada
   pede atualiza '{"sim":true}'; for _ in $(seq 50); do pede estado; se '.atualizacao.fase == "erro"' && break; sleep 0.2; done
   vale "se não deu para atualizar, diz por quê e continua aberto" '.atualizacao.fase == "erro" and (.atualizacao.texto | length > 0)'
@@ -403,6 +403,12 @@ le_cifra; vale "encaixar não salva nada" '.cifraLinhas == []'
 
 pede estado; rev="$(q .rev)"; cv="$(q '.cifraV // 0')"
 salva; vale "salva e devolve a cifra" --argjson m "$marcas" '.cifra.tom == "G" and .cifra.capo == 2 and .cifra.marcas == $m and (.cifraLinhas | length > 0)'
+vale "a cifra nova acompanha o tom" '.cifra.fixa == false'
+pede cifra_salva "$(corpo --arg i "$id" --rawfile t "$t/cifra.txt" --argjson m "$marcas" '{id: $i, texto: $t, tom: "G", capo: 2, marcas: $m, fixa: true}')"
+vale "liga Não mexer nos acordes" --argjson m "$marcas" '.cifra.fixa == true and .cifra.marcas == $m'
+salva; vale "salvar outra coisa não desliga" '.cifra.fixa == true'
+pede cifra_salva "$(corpo --arg i "$id" --rawfile t "$t/cifra.txt" --argjson m "$marcas" '{id: $i, texto: $t, tom: "G", capo: 2, marcas: $m, fixa: false}')"
+vale "desliga Não mexer nos acordes" '.cifra.fixa == false'
 versao="$(q '.cifra.versao // 0')"
 vale "acordes no lugar certo do verso" --argjson i "$v1" 'any(.cifraLinhas[]; .i == $i and .tipo == "verso" and .texto == "Primeira linha do teste" and ([.acordes[] | [.pos, .nome]] == [[0, "G"], [13, "D/F#"]]))'
 vale "\"A E a banda\" é letra, não acorde" --argjson i "$r2" 'any(.cifraLinhas[]; .i == $i and .tipo == "verso" and .texto == "A E a banda vai junto" and ([.acordes[].nome] == ["A7M", "C9"]))'

@@ -50,6 +50,9 @@ pub struct Cifra {
     /// foi a pessoa que disse que parte é cada trecho
     #[serde(default)]
     pub dividida: bool,
+    /// os acordes aparecem como foram escritos: nem o tom da música nem o capotraste mexem neles
+    #[serde(default)]
+    pub fixa: bool,
     pub marcas: Vec<Marca>,
     /// que pedaço do texto é de cada parte da música; cada um vai até o próximo
     pub trechos: Vec<Trecho>,

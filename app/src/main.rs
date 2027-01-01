@@ -1406,6 +1406,8 @@ struct CifraNova {
     apertada: bool,
     #[serde(default)]
     dividida: bool,
+    /// não mexer nos acordes; sem valor = fica como está
+    fixa: Option<bool>,
     /// sem valor = os que já existem, nas linhas que continuam iguais
     trechos: Option<Vec<cifra::Trecho>>,
     /// velocidade da música quando a tela marcou
@@ -1442,7 +1444,8 @@ fn salva_cifra(a: &App, c: CifraNova) -> R<Value> {
         if c.guarda && !f.cifra.texto.trim().is_empty() {
             f.cifra_antes = Some(f.cifra.clone());
         }
-        f.cifra = cifra::Cifra { texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), dividida: c.dividida && !trechos.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
+        let fixa = c.fixa.unwrap_or(f.cifra.fixa) && !texto.trim().is_empty();
+        f.cifra = cifra::Cifra { fixa, texto, tom, capo: c.capo as u8, apertada: c.apertada && !marcas.is_empty(), dividida: c.dividida && !trechos.is_empty(), marcas, trechos, versao: f.cifra.versao + 1 };
         if !f.cifra.texto.trim().is_empty() && f.cifra_sugere.as_deref() == Some("pendente") {
             f.cifra_sugere = Some("feita".into()); // a pessoa pôs a dela: não há mais o que perguntar
         }
@@ -1729,7 +1732,7 @@ fn usa_pagina(a: &App, u: UsaPagina) -> R<Value> {
             vec![]
         };
         let trechos = u.trechos.unwrap_or_else(|| if junta { leva_trechos(&f.cifra, &texto, &certas) } else { vec![] });
-        let nova = cifra::Cifra { texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), apertada: junta && f.cifra.apertada, dividida: junta && f.cifra.dividida, marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
+        let nova = cifra::Cifra { fixa: f.cifra.fixa, texto, tom: tom.unwrap_or(tom_), capo: u.capo.unwrap_or(capo), apertada: junta && f.cifra.apertada, dividida: junta && f.cifra.dividida, marcas, trechos: trechos_certos(trechos, &certas), versao: f.cifra.versao + 1 };
         let antes = std::mem::replace(&mut f.cifra, nova);
         f.cifra_antes = tinha.then_some(antes);
         f.cifra_sugere = Some("feita".into());
@@ -3766,6 +3769,11 @@ mod teste {
         assert_eq!(pede("cifra", json!({"qual": q})).unwrap(), r);
         assert_eq!(web(&a, "estado", json!({})).unwrap()["cifraV"], r["cifraV"]);
         assert_eq!(pede("cifra_salva", json!({"qual": q, "texto": "x", "versao": v})).unwrap_err(), "Outra pessoa mudou a cifra");
+        // não mexer nos acordes: liga só nesta, e salvar outra coisa não desliga
+        let r = pede("cifra_salva", json!({"qual": q, "texto": "E\nSanto", "tom": "E", "capo": 3, "marcas": marca(96000), "apertada": true, "fixa": true})).unwrap();
+        assert_eq!((&r["cifras"][0]["cifra"]["fixa"], &r["cifras"][1]["cifra"]["fixa"]), (&json!(false), &json!(true)));
+        let r = pede("cifra_salva", json!({"qual": q, "texto": "E\nSanto", "tom": "E", "capo": 3, "marcas": marca(96000), "apertada": true})).unwrap();
+        assert_eq!(r["cifra"]["fixa"], true);
         // texto de foto guarda a de antes, só nela
         let r = pede("cifra_salva", json!({"qual": q, "texto": "A\nSanto", "guarda": true, "marcas": marca(96000), "apertada": true})).unwrap();
         assert_eq!((&r["cifras"][0]["cifraDesfaz"], &r["cifras"][1]["cifraDesfaz"]), (&json!(false), &json!(true)));
